@@ -168,8 +168,8 @@ OLED の診断ページで、周期の安定や処理の遅れを確かめる。
     - `MIDI_TX` のキューの最大使用数（`MIDI_TX_MAX_USED`）、あふれた回数（`MIDI_TX_OVERFLOW`）
     - エラーコード
 - **page 6（I2C 診断）**: スキャン時間の内訳
-    - I2C0・I2C1 の通信 1 回の時間（今は 2 系統を合わせた値）: PCA9544 の ch の選択（`I2C_SELECT_TIME`）、AT42QT1070 の 6 キーの読み取り（`I2C_READ_TIME`）、PCA9544 の切断（`I2C_DISCONNECT_TIME`）
-    - hi/lo ずれの読み直しの回数（`I2C_REREAD_COUNT`）、失敗の回数（`I2C_FAIL_COUNT`）
+    - タッチセンサの 2 系統（`I2C1_STAT`・`I2C0_STAT`。左が I2C1、右が I2C0）毎の、通信 1 回の時間の平均と最大: PCA9544 の ch の選択（`Sl`）、AT42QT1070 の 6 キーの読み取り（`Rd`）、PCA9544 の切断（`Ds`）
+    - 同じく 2 系統毎の、hi/lo ずれの読み直しの回数（`Rr`）、失敗の回数（`Fl`）
     - OLED・スイッチの PIO の I2C で、バスを戻した回数（`UI_BUS_RECOVERY_COUNT`、`UI bus Rcv`）
 
 ### 4.7 エラーコード（`src/error.rs`）

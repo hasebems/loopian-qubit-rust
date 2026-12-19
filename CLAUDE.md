@@ -113,7 +113,7 @@ cd crates/touch_algo && cargo build && cargo test --target host-tuple  # 信号�
 - ヒープ無し。配列は固定長、static は `StaticCell`（`make_static!` マクロ）で確保する
 - Core1 のスタックは `CORE1_STACK_SIZE` = 16KB（`TouchTracker`・`PlayInfo` は 96 キーで合わせて約 0.9KB。2026-11-15 にビブラートの位置の履歴を消して約 4.6KB から減った）、Core0 は `memory.x` の `_stack_size` = 8KB。大きな配列をタスク内のローカル変数に置くときはスタック量に注意する
 - 処理時間や周期超過は OLED の診断ページ（page 5）で確認できる。計測値は `shared.rs` の `SCAN_TIME` / `ANALYSIS_TIME` / `UI_DRAW_TIME`（`TimeStat`）、`PERIOD_OVERRUN`、`MIDI_TX_MAX_USED` / `MIDI_TX_OVERFLOW`
-- スキャン時間の内訳は I2C 診断ページ（page 6）で確認できる。I2C0・I2C1 の通信 1 回の時間（2 系統を合わせた値。`I2C_SELECT_TIME`・`I2C_READ_TIME`・`I2C_DISCONNECT_TIME`）と、hi/lo ずれの読み直し（`I2C_REREAD_COUNT`）・失敗（`I2C_FAIL_COUNT`）の回数
+- スキャン時間の内訳は I2C 診断ページ（page 6）で確認できる。タッチの 2 系統（`I2C1_STAT`・`I2C0_STAT`）毎に、通信 1 回の時間（平均/最大。`Sl`: ch の選択、`Rd`: 読み取り、`Ds`: 切断）と、hi/lo ずれの読み直し（`Rr`）・失敗（`Fl`）の回数を出す
 - 感度などのチューニング値は各モジュール先頭の `const` にまとまっている（`pressure.rs`, `read_touch.rs`, `touch_algo` の `touch.rs`・`playinfo.rs`）と `touch_algo::electrode` の `Params::DEFAULT`。調整の意図を日本語コメントで残す
 - 決まっていないこと（未決の仕様・仮の値・まだ確かめていないこと・未実装の機能・見つけて直していない問題）は `doc/not_yet.md` にだけ書き、関係する設計書の節を出典として添える。96 キーのハードを待っているものは `doc/hw96_check.md` にだけ書く。設計書には決まったこととその理由だけを書き、「未決事項」の節は作らない。決まったら not_yet（hw96_check）から消して、設計書に書く（2026-11-21、ユーザー。同じことを何か所にも書くと、直し忘れと確かめる手間が増えるため）
 - `doc/` の Markdown は設計メモ・作業記録。`doc/_old/` は git 管理外の古い資料置き場（改修前の OLED ダブルバッファの説明 `double_buffering.md` など）

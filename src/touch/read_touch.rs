@@ -5,16 +5,14 @@ use portable_atomic::Ordering;
 
 use crate::constants;
 use crate::devices::{at42qt, pca9544};
-use crate::shared::{
-    I2C_DISCONNECT_TIME, I2C_FAIL_COUNT, I2C_READ_TIME, I2C_REREAD_COUNT, I2C_SELECT_TIME, TimeStat,
-};
+use crate::shared::{I2C0_STAT, I2C1_STAT, I2cBusStat, TimeStat};
 
 /// I2C の通信 1 回の結果を診断値に記録する: 成功なら時間（µs）、失敗なら回数（OLED の I2C 診断ページ）
-fn record_i2c(stat: &TimeStat, start: Instant, ok: bool) {
+fn record_i2c(bus: &I2cBusStat, time: &TimeStat, start: Instant, ok: bool) {
     if ok {
-        stat.record(start.elapsed().as_micros() as u32);
+        time.record(start.elapsed().as_micros() as u32);
     } else {
-        I2C_FAIL_COUNT.fetch_add(1, Ordering::Relaxed);
+        bus.fail_count.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -119,8 +117,8 @@ impl ReadTouch {
         // キー番号は I2C1 のキーが先、I2C0 のキーが後（doc/hw96_firmware261114.md §5.3）
         let (raw1, raw0) = self.raw_value.split_at_mut(constants::I2C1_KEYS);
         let (valid0, valid1) = join(
-            Self::scan_bus(pca, at42, i2c0, raw0),
-            Self::scan_bus(pca, at42, i2c1, raw1),
+            Self::scan_bus(pca, at42, i2c0, raw0, &I2C0_STAT),
+            Self::scan_bus(pca, at42, i2c1, raw1, &I2C1_STAT),
         )
         .await;
         self.valid = valid1 | (valid0 << constants::I2C1_KEYS);
@@ -128,12 +126,13 @@ impl ReadTouch {
 
     /// バス 1 系統をスキャンし、raw（このバスのキーの範囲）を更新する。
     /// 読み取り成功フラグ（1 bit / キー、ビット 0 がこのバスの最初のキー）を返す。キーが無いバスでは何もしない。
-    /// キーの並びは PCA9544 → ch → チップのキーの順
+    /// キーの並びは PCA9544 → ch → チップのキーの順。stat はこのバスの診断値
     async fn scan_bus<B: I2c>(
         pca: &pca9544::Pca9544,
         at42: &at42qt::At42Qt1070,
         i2c: &mut B,
         raw: &mut [u16],
+        stat: &I2cBusStat,
     ) -> u128 {
         const KEYS_PER_PCA: usize =
             constants::PCA9544_NUM_CHANNELS as usize * constants::AT42QT_KEYS_PER_DEVICE;
@@ -155,7 +154,7 @@ impl ReadTouch {
                     .await,
                     Ok(Ok(()))
                 );
-                record_i2c(&I2C_SELECT_TIME, start, selected);
+                record_i2c(stat, &stat.select_time, start, selected);
                 // 切り替えに失敗したチャネルは読まない（このチップのキーは読み取り失敗になる）
                 if !selected {
                     continue;
@@ -171,7 +170,7 @@ impl ReadTouch {
                     .await,
                     Ok(Ok(()))
                 );
-                record_i2c(&I2C_READ_TIME, start, read_ok);
+                record_i2c(stat, &stat.read_time, start, read_ok);
                 if !read_ok {
                     continue;
                 }
@@ -182,7 +181,7 @@ impl ReadTouch {
                     let mut value = new;
                     if old != 0 && value.abs_diff(old) >= Self::HI_LO_REREAD_DIFF {
                         // hi/lo ずれの疑い。このキーだけ読み直す。失敗したら前回の値を使う
-                        I2C_REREAD_COUNT.fetch_add(1, Ordering::Relaxed);
+                        stat.reread_count.fetch_add(1, Ordering::Relaxed);
                         value = match with_timeout(
                             Duration::from_millis(Self::AT42_READ_TIMEOUT_MS),
                             at42.read_1key(i2c, key as u8),
@@ -191,7 +190,7 @@ impl ReadTouch {
                         {
                             Ok(Ok(value)) => value,
                             _ => {
-                                I2C_FAIL_COUNT.fetch_add(1, Ordering::Relaxed);
+                                stat.fail_count.fetch_add(1, Ordering::Relaxed);
                                 old
                             }
                         };
@@ -207,7 +206,12 @@ impl ReadTouch {
                 pca.disconnect(i2c, dev as u8),
             )
             .await;
-            record_i2c(&I2C_DISCONNECT_TIME, start, matches!(result, Ok(Ok(()))));
+            record_i2c(
+                stat,
+                &stat.disconnect_time,
+                start,
+                matches!(result, Ok(Ok(()))),
+            );
         }
         valid
     }

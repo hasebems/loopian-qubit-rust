@@ -15,11 +15,10 @@ use heapless::String;
 use crate::devices::ssd1306::OledBuffer;
 use crate::error;
 use crate::shared::{
-    AD_VALUE0, AD_VALUE1, AD_VALUE2, AD_VALUE3, ANALYSIS_TIME, DEBUG_VALUE, I2C_DISCONNECT_TIME,
-    I2C_FAIL_COUNT, I2C_READ_TIME, I2C_REREAD_COUNT, I2C_SELECT_TIME, MIDI_TX_MAX_USED,
-    MIDI_TX_OVERFLOW, PERIOD_OVERRUN, POINT0, POINT1, POINT2, POINT3, POINT4, POINT5, PRESSURE,
-    SCAN_TIME, TOUCH_CALIBRATING, TOUCH0, TOUCH1, TOUCH2, TOUCH3, UI_BUS_RECOVERY_COUNT,
-    UI_DRAW_TIME,
+    AD_VALUE0, AD_VALUE1, AD_VALUE2, AD_VALUE3, ANALYSIS_TIME, DEBUG_VALUE, I2C0_STAT, I2C1_STAT,
+    MIDI_TX_MAX_USED, MIDI_TX_OVERFLOW, PERIOD_OVERRUN, POINT0, POINT1, POINT2, POINT3, POINT4,
+    POINT5, PRESSURE, SCAN_TIME, TOUCH_CALIBRATING, TOUCH0, TOUCH1, TOUCH2, TOUCH3,
+    UI_BUS_RECOVERY_COUNT, UI_DRAW_TIME,
 };
 
 /// 設定画面のページ番号
@@ -393,8 +392,9 @@ async fn display_diag(buffer: &mut OledBuffer, pacer: &mut DrawPacer) {
     .await;
 }
 
-/// I2C 診断ページ（page 6）: I2C0・I2C1（2 系統を合わせた値）の通信 1 回の時間（µs、最小・平均・最大）と、読み直し・失敗の回数、OLED・スイッチのバスを戻した回数。
-/// スキャン時間の内訳を見るため（doc/hw96_check.md §2.1）。設定画面に入るとリセットされる
+/// I2C 診断ページ（page 6）: タッチセンサの 2 系統（左が I2C1 = キー 0〜、右が I2C0）の、通信 1 回の時間
+/// （µs、平均/最大。Sl: ch の選択、Rd: 6 キーの読み取り、Ds: 切断）と、読み直し（Rr）・失敗（Fl）の回数、
+/// OLED・スイッチのバスを戻した回数。設定画面に入るとリセットされる（doc/hw96_firmware261114.md §7）
 async fn display_i2c_diag(buffer: &mut OledBuffer, pacer: &mut DrawPacer) {
     use core::sync::atomic::Ordering;
     buffer.clear();
@@ -402,22 +402,29 @@ async fn display_i2c_diag(buffer: &mut OledBuffer, pacer: &mut DrawPacer) {
     let style_small = MonoTextStyle::new(&FONT_6X10, BinaryColor::On);
     let mut text: String<32> = String::new();
 
-    let _ = write!(text, "I2C us min/avg/max");
+    // 1 行は 21 文字まで: 見出し 2 文字、I2C1 の値 9 文字、空白、I2C0 の値 9 文字。7 行を 9 ドット毎に並べる
+    let _ = write!(text, "us {:>8} {:>9}", "I2C1", "I2C0");
     draw(
         buffer,
         pacer,
-        &Text::new(&text, Point::new(0, 8), style_small),
+        &Text::new(&text, Point::new(0, 7), style_small),
     )
     .await;
 
-    for (label, stat, y) in [
-        ("Sel", &I2C_SELECT_TIME, 18),
-        ("Rd ", &I2C_READ_TIME, 28),
-        ("Dis", &I2C_DISCONNECT_TIME, 38),
+    for (label, left, right, y) in [
+        ("Sl", &I2C1_STAT.select_time, &I2C0_STAT.select_time, 16),
+        ("Rd", &I2C1_STAT.read_time, &I2C0_STAT.read_time, 25),
+        (
+            "Ds",
+            &I2C1_STAT.disconnect_time,
+            &I2C0_STAT.disconnect_time,
+            34,
+        ),
     ] {
-        let (min, avg, max) = stat.get();
+        let (_, avg1, max1) = left.get();
+        let (_, avg0, max0) = right.get();
         text.clear();
-        let _ = write!(text, "{}{:>5}/{:>5}/{:>5}", label, min, avg, max);
+        let _ = write!(text, "{label}{avg1:>4}/{max1:>4} {avg0:>4}/{max0:>4}");
         draw(
             buffer,
             pacer,
@@ -426,19 +433,25 @@ async fn display_i2c_diag(buffer: &mut OledBuffer, pacer: &mut DrawPacer) {
         .await;
     }
 
-    text.clear();
-    let _ = write!(
-        text,
-        "Rr {} Fail {}",
-        I2C_REREAD_COUNT.load(Ordering::Relaxed),
-        I2C_FAIL_COUNT.load(Ordering::Relaxed)
-    );
-    draw(
-        buffer,
-        pacer,
-        &Text::new(&text, Point::new(0, 50), style_small),
-    )
-    .await;
+    for (label, left, right, y) in [
+        ("Rr", &I2C1_STAT.reread_count, &I2C0_STAT.reread_count, 43),
+        ("Fl", &I2C1_STAT.fail_count, &I2C0_STAT.fail_count, 52),
+    ] {
+        text.clear();
+        let _ = write!(
+            text,
+            "{}{:>9} {:>9}",
+            label,
+            left.load(Ordering::Relaxed),
+            right.load(Ordering::Relaxed)
+        );
+        draw(
+            buffer,
+            pacer,
+            &Text::new(&text, Point::new(0, y), style_small),
+        )
+        .await;
+    }
 
     // OLED・スイッチの PIO の I2C で、バスを戻した回数
     text.clear();
@@ -450,7 +463,7 @@ async fn display_i2c_diag(buffer: &mut OledBuffer, pacer: &mut DrawPacer) {
     draw(
         buffer,
         pacer,
-        &Text::new(&text, Point::new(0, 60), style_small),
+        &Text::new(&text, Point::new(0, 61), style_small),
     )
     .await;
 }

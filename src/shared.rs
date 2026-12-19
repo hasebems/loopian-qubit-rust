@@ -110,13 +110,39 @@ pub static PERIOD_OVERRUN: AtomicU32 = AtomicU32::new(0);
 // MIDI_TX の最大使用数とあふれた回数: queue_midi (touch_task, pressure_task)
 pub static MIDI_TX_MAX_USED: AtomicU32 = AtomicU32::new(0);
 pub static MIDI_TX_OVERFLOW: AtomicU32 = AtomicU32::new(0);
-// I2C0・I2C1（2 系統を合わせた値）の通信 1 回の時間（成功したものだけ）: touch_task (read_touch のスキャン) → OLED の I2C 診断ページ (page 6)。
-// スキャン時間の内訳を見るため（doc/hw96_check.md §2.1）
-pub static I2C_SELECT_TIME: TimeStat = TimeStat::new(); // PCA9544 の ch の選択
-pub static I2C_READ_TIME: TimeStat = TimeStat::new(); // AT42QT1070 の 6 キーの読み取り
-pub static I2C_DISCONNECT_TIME: TimeStat = TimeStat::new(); // PCA9544 の切断
-pub static I2C_REREAD_COUNT: AtomicU32 = AtomicU32::new(0); // hi/lo ずれの疑いで 1 キーを読み直した回数
-pub static I2C_FAIL_COUNT: AtomicU32 = AtomicU32::new(0); // 選択・読み取り・切断・読み直しの失敗（タイムアウトを含む）の回数
+/// タッチセンサの I2C 1 系統分の診断値: touch_task (read_touch のスキャン) → OLED の I2C 診断ページ (page 6)。
+/// 時間は通信 1 回の時間（成功したものだけ）。スキャン時間の内訳を見るため（doc/hw96_check.md §2.1）と、
+/// 片方のバスだけが遅い・失敗するのを見分けるため（doc/hw96_firmware261114.md §7）
+pub struct I2cBusStat {
+    pub select_time: TimeStat,     // PCA9544 の ch の選択
+    pub read_time: TimeStat,       // AT42QT1070 の 6 キーの読み取り
+    pub disconnect_time: TimeStat, // PCA9544 の切断
+    pub reread_count: AtomicU32,   // hi/lo ずれの疑いで 1 キーを読み直した回数
+    pub fail_count: AtomicU32, // 選択・読み取り・切断・読み直しの失敗（タイムアウトを含む）の回数
+}
+
+impl I2cBusStat {
+    const fn new() -> Self {
+        Self {
+            select_time: TimeStat::new(),
+            read_time: TimeStat::new(),
+            disconnect_time: TimeStat::new(),
+            reread_count: AtomicU32::new(0),
+            fail_count: AtomicU32::new(0),
+        }
+    }
+
+    fn reset(&self) {
+        self.select_time.reset();
+        self.read_time.reset();
+        self.disconnect_time.reset();
+        self.reread_count.store(0, Ordering::Relaxed);
+        self.fail_count.store(0, Ordering::Relaxed);
+    }
+}
+
+pub static I2C0_STAT: I2cBusStat = I2cBusStat::new();
+pub static I2C1_STAT: I2cBusStat = I2cBusStat::new();
 // OLED・スイッチの PIO の I2C で、バスを戻した回数（NACK・打ち切られた転送の後。起動直後の 1 回を除く）: ui_task → OLED (page 6)
 pub static UI_BUS_RECOVERY_COUNT: AtomicU32 = AtomicU32::new(0);
 
@@ -128,11 +154,8 @@ pub fn reset_diagnostics() {
     PERIOD_OVERRUN.store(0, Ordering::Relaxed);
     MIDI_TX_MAX_USED.store(0, Ordering::Relaxed);
     MIDI_TX_OVERFLOW.store(0, Ordering::Relaxed);
-    I2C_SELECT_TIME.reset();
-    I2C_READ_TIME.reset();
-    I2C_DISCONNECT_TIME.reset();
-    I2C_REREAD_COUNT.store(0, Ordering::Relaxed);
-    I2C_FAIL_COUNT.store(0, Ordering::Relaxed);
+    I2C0_STAT.reset();
+    I2C1_STAT.reset();
     UI_BUS_RECOVERY_COUNT.store(0, Ordering::Relaxed);
 }
 
