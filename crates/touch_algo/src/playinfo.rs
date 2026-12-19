@@ -83,8 +83,15 @@ pub const EXPRESSION_PER_VELOCITY: f32 = 1.0;
 /// Note On からこの時間（µs）をかけて、Expression をベロシティの値から depth の値へ少しずつ戻す（直線で混ぜる）。
 /// タップ（50ms 以下）の間は、ほぼベロシティの値が残る長さにする
 pub const EXPRESSION_RETURN_US: u32 = 200_000;
-/// 前に送った値との差がこれ未満なら送らない（MIDI を送りすぎない）。端（1・127・EXPRESSION_IDLE）は必ず送る
-const EXPRESSION_DEADBAND: u8 = 2;
+/// 送る CC11 に足す揺れの量（depth の値に対する割合。±5% の一様乱数で、ばらつきは約 3%。0 で揺れ無し。仮）。
+/// チップの境目の電極（key5 など）の上だけで起きる揺れを目立たなくし、どこを弾いても弓のような揺れにそろえる
+/// （doc/touch_analysis.md §4.3「揺れ」）
+pub const EXPRESSION_WOBBLE: f32 = 0.05;
+/// 揺れのならし方（y += α (乱数 − y)、10ms 毎）。1.0 は乱数のまま。小さくするとゆっくりした揺れになるが、
+/// 揺れの大きさも減るので、EXPRESSION_WOBBLE を増やして合わせる（仮）
+pub const EXPRESSION_WOBBLE_ALPHA: f32 = 1.0;
+/// 揺れの乱数の種（0 以外）。決まった値にして、ファームと PC（記録の再生）で同じ揺れにする
+const WOBBLE_SEED: u32 = 0x2545_F491;
 
 /// 離す速さ（doc/touch_analysis.md §4.2「離す速さ」）: 発音中の depth の平均に対して、depth がこの割合（‰）を
 /// 割った時刻から、RELEASE_END_PERMILLE を割った時刻までを、離す時間とする（2026-11-14、ユーザー）。
@@ -191,6 +198,14 @@ fn onset_velocity(rise_us: u32) -> u8 {
     }
 }
 
+/// 乱数（xorshift32）を 1 つ進め、−1〜1 の一様な値にする
+fn next_random(state: &mut u32) -> f32 {
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    *state as f32 / u32::MAX as f32 * 2.0 - 1.0
+}
+
 /// Expression を CC の値（1〜127）にする（四捨五入）
 fn expression_to_cc(value: f32) -> u8 {
     (value + 0.5).clamp(1.0, 127.0) as u8
@@ -233,7 +248,8 @@ struct Voice {
     release_us: Option<u32>,         // 測った離す時間（µs）。新しい指で None に戻す
     expr_depth: f32, // 発音中の、LPF でならした depth（Expression を作る）。見失った周期は 0 に向かう
     note_on_us: u32, // Note On を出した時刻（Expression をベロシティの値から戻す）
-    expression: f32, // この指の Expression（1〜127 に制限する前）
+    expression: f32, // この指の Expression（1〜127 に制限する前。揺れを足す前）
+    depth_part: f32, // そのうち、depth から来ている分（揺れを掛ける）。Note On のとき 0
     velocity: u8,        // Note On のベロシティ（つなぎ目を越えたときの Note On も同じ値を使う）
     motion: Motion,      // 指の動き: ビブラートと、動く速さ（ポルタメント。doc/touch_analysis.md §4.4）
 }
@@ -255,6 +271,7 @@ impl Voice {
         expr_depth: 0.0,
         note_on_us: 0,
         expression: 0.0,
+        depth_part: 0.0,
         velocity: VELOCITY_MAX,
         motion: Motion::INITIAL,
     };
@@ -311,7 +328,8 @@ impl Voice {
         let elapsed = now_us.wrapping_sub(self.note_on_us).min(EXPRESSION_RETURN_US);
         let r = elapsed as f32 / EXPRESSION_RETURN_US as f32; // 0（Note On）→ 1（戻り終わった）
         let attack = self.velocity as f32 * EXPRESSION_PER_VELOCITY;
-        self.expression = attack + (self.expr_depth - attack) * r;
+        self.depth_part = self.expr_depth * r;
+        self.expression = attack * (1.0 - r) + self.depth_part;
     }
     /// 発音中に、この周期の depth で離す速さを測る（doc/touch_analysis.md §4.2「離す速さ」）。
     /// 指を見失った周期（`Track::None`）は depth 0 として呼ぶ（区間が消えたので下がったとみなす）
@@ -373,6 +391,9 @@ where
     voices: [Voice; MAX_TOUCH_POINTS], // 指毎の演奏情報
     last_update_us: Option<u32>, // 前の解析の時刻（立ち上がりの時間の補間に使う）
     last_expression: Option<u8>, // 最後に送った Expression。None はまだ送っていない
+    wobble_amount: f32, // Expression に足す揺れの量（EXPRESSION_WOBBLE）
+    wobble: f32,        // 今の揺れ（−1〜1）
+    random: u32,        // 揺れの乱数の状態
     vibrato_hz: Option<f32>,     // 今のビブラートの速さ（Hz）。ビブラートでなければ None
     last_vibrato: Option<(u8, u8)>, // 最後に送った (Vibrato Depth, Vibrato Rate)。None はまだ送っていない
 }
@@ -387,9 +408,16 @@ where
             voices: [Voice::INITIAL; MAX_TOUCH_POINTS],
             last_update_us: None,
             last_expression: None,
+            wobble_amount: EXPRESSION_WOBBLE,
+            wobble: 0.0,
+            random: WOBBLE_SEED,
             vibrato_hz: None,
             last_vibrato: None,
         }
+    }
+    /// Expression に足す揺れの量を変える（depth の値に対する割合。0 で揺れ無し）。既定は EXPRESSION_WOBBLE
+    pub fn set_expression_wobble(&mut self, amount: f32) {
+        self.wobble_amount = amount;
     }
     /// 今のビブラートの速さ（Hz。OLED の表示用）。ビブラートと判定している発音中の指が無ければ None
     pub fn vibrato_hz(&self) -> Option<f32> {
@@ -418,8 +446,9 @@ where
         if note_slots(layout) == 0 {
             return;
         }
+        self.wobble += EXPRESSION_WOBBLE_ALPHA * (next_random(&mut self.random) - self.wobble);
         self.perform_notes(touch, layout, prev_us);
-        self.send_expression(false);
+        self.send_expression();
         self.send_vibrato(touch, layout);
     }
 
@@ -494,7 +523,7 @@ where
         voice.note_on_us = now_us;
         voice.update_expression(now_us);
         // SWAM は Note On の時点の Expression でアタックを決めることがあるので、Note On の前に送る
-        self.send_expression(true);
+        self.send_expression();
         if let Some(note) = note {
             self.send_note_on(i, note.saturating_add(NOTE_OFFSET), velocity, location);
         }
@@ -552,38 +581,29 @@ where
         }
         self.voices[i].note = None;
     }
-    /// 今の Expression（doc/touch_analysis.md §4.3）: 発音中の指の値（`Voice::update_expression`）のうち、最大のものを
-    /// 1〜127 に制限する。発音中の指が無ければ EXPRESSION_IDLE
+    /// 今の Expression（doc/touch_analysis.md §4.3）: 発音中の指の値（`Voice::update_expression`）に揺れを足したもののうち、
+    /// 最大のものを 1〜127 に制限する。発音中の指が無ければ EXPRESSION_IDLE
     fn expression(&self) -> u8 {
         self.voices
             .iter()
             .filter(|v| v.state == VoiceState::Sounding)
-            .map(|v| v.expression)
+            .map(|v| v.expression + v.depth_part * self.wobble * self.wobble_amount)
             .fold(None, |m: Option<f32>, d| Some(m.map_or(d, |m| m.max(d))))
             .map_or(EXPRESSION_IDLE, expression_to_cc)
     }
     /// 指 i（TouchPoint の id）の Expression（1〜127。CC11 にするのは、発音中の指のうちの最大）。
-    /// 発音中でなければ None。リング LED の明るさに使う
+    /// 発音中でなければ None。リング LED の明るさに使うので、揺れは足さない（光がちらつくため）
     pub fn finger_expression(&self, i: usize) -> Option<u8> {
         self.voices
             .get(i)
             .filter(|v| v.state == VoiceState::Sounding)
             .map(|v| expression_to_cc(v.expression))
     }
-    /// Expression が変わったら CC11 を送る。前に送った値との差が EXPRESSION_DEADBAND 未満なら送らない。
-    /// ただし端の値（1・127・EXPRESSION_IDLE）に変わったときと、force（Note On の直前）のときは、変わっていれば送る
-    fn send_expression(&mut self, force: bool) {
+    /// Expression が変わったら CC11 を送る。揺れは ±数しかないので、1 しか変わらなくても送る
+    /// （解析は 10ms 毎なので、多くても毎秒 100 件）
+    fn send_expression(&mut self) {
         let value = self.expression();
-        let send = match self.last_expression {
-            None => true,
-            Some(last) if last == value => false,
-            Some(last) => {
-                force
-                    || last.abs_diff(value) >= EXPRESSION_DEADBAND
-                    || matches!(value, 1 | 127 | EXPRESSION_IDLE)
-            }
-        };
-        if send {
+        if self.last_expression != Some(value) {
             (self.midi_callback)(STATUS_CC, MIDI_CC_EXPRESSION, value, 0.0);
             self.last_expression = Some(value);
         }
@@ -689,6 +709,13 @@ mod tests {
     /// すべてのイベント（CC11 を含む）を記録する
     fn expression_logger(log: &Log) -> impl Fn(u8, u8, u8, f32) + '_ {
         |status, note, velocity, _location| log.borrow_mut().push((status, note, velocity))
+    }
+
+    /// Expression の揺れを止めた PlayInfo（Expression の値そのものを確かめるテスト用）
+    fn steady<F: Fn(u8, u8, u8, f32)>(cb: F) -> PlayInfo<F> {
+        let mut play = PlayInfo::new(cb);
+        play.set_expression_wobble(0.0);
+        play
     }
 
     /// 電極 c を中心にした指（depth 100。NOTE_ON_DEPTH を超える）
@@ -996,7 +1023,7 @@ mod tests {
     fn expression_follows_depth() {
         let log: Log = RefCell::new(Vec::new());
         let mut tracker = TouchTracker::new([0u16; 12], false);
-        let mut play = PlayInfo::new(expression_logger(&log));
+        let mut play = steady(expression_logger(&log));
         step(&mut tracker, &mut play, &[]);
         assert_eq!(
             log.borrow().as_slice(),
@@ -1050,7 +1077,7 @@ mod tests {
         // 速く触れた: 127 から depth 60 へ下がっていく
         let log: Log = RefCell::new(Vec::new());
         let mut tracker = TouchTracker::new([0u16; 12], false);
-        let mut play = PlayInfo::new(expression_logger(&log));
+        let mut play = steady(expression_logger(&log));
         step(&mut tracker, &mut play, &[]);
         log.borrow_mut().clear();
         step(&mut tracker, &mut play, &[(4, 60)]);
@@ -1074,7 +1101,7 @@ mod tests {
 
         // ゆっくり触れた（ベロシティ 73）: 73 から depth 100 へ上がっていく
         let mut tracker = TouchTracker::new([0u16; 12], false);
-        let mut play = PlayInfo::new(expression_logger(&log));
+        let mut play = steady(expression_logger(&log));
         for v in [20, 30, 40, 50, 60] {
             step(&mut tracker, &mut play, &[(4, v)]);
         }
@@ -1088,12 +1115,61 @@ mod tests {
         assert_eq!(last, 100);
     }
 
+    /// 揺れ: 送る CC11 だけが、depth の値の ±EXPRESSION_WOBBLE の中で揺れる。Note On の直前はベロシティの値のまま。
+    /// 指毎の値（LED）は揺れず、指が無ければ EXPRESSION_IDLE のまま。同じ入力なら同じ揺れになる
+    #[test]
+    fn expression_wobbles() {
+        fn run() -> Vec<u8> {
+            let log: Log = RefCell::new(Vec::new());
+            let mut tracker = TouchTracker::new([0u16; 12], false);
+            let mut play = PlayInfo::new(expression_logger(&log));
+            step(&mut tracker, &mut play, &[]);
+            log.borrow_mut().clear();
+            step(&mut tracker, &mut play, &[(4, 100)]);
+            assert_eq!(
+                log.borrow().as_slice(),
+                &[
+                    (STATUS_CC, MIDI_CC_EXPRESSION, VELOCITY_MAX),
+                    (STATUS_NOTE_ON, 2 + NOTE_OFFSET, VELOCITY_MAX)
+                ]
+            );
+            for _ in 0..EXPRESSION_RETURN_US / PERIOD_US {
+                step(&mut tracker, &mut play, &[(4, 100)]);
+            }
+            let mut sent = Vec::new();
+            for _ in 0..500 {
+                step(&mut tracker, &mut play, &[(4, 100)]);
+                assert_eq!(play.finger_expression(0), Some(100));
+                sent.push(play.last_expression.unwrap());
+            }
+            for _ in 0..10 {
+                step(&mut tracker, &mut play, &[]);
+            }
+            log.borrow_mut().clear();
+            for _ in 0..10 {
+                step(&mut tracker, &mut play, &[]);
+            }
+            assert!(log.borrow().is_empty());
+            assert_eq!(play.last_expression, Some(EXPRESSION_IDLE));
+            sent
+        }
+        let sent = run();
+        let swing = (100.0 * EXPRESSION_WOBBLE + 0.5) as u8;
+        assert!(sent.iter().all(|v| v.abs_diff(100) <= swing), "{sent:?}");
+        if EXPRESSION_WOBBLE > 0.0 {
+            assert!(sent.iter().any(|&v| v < 100) && sent.iter().any(|&v| v > 100));
+            let avg = sent.iter().map(|&v| v as f32).sum::<f32>() / sent.len() as f32;
+            assert!((avg - 100.0).abs() < 1.0, "{avg}");
+        }
+        assert_eq!(sent, run());
+    }
+
     /// Move の Note On（ベロシティはポルタメントの速さ）では、Expression をベロシティに合わせない
     #[test]
     fn move_does_not_touch_expression() {
         let log: Log = RefCell::new(Vec::new());
         let mut tracker = TouchTracker::new([0u16; 12], false);
-        let mut play = PlayInfo::new(expression_logger(&log));
+        let mut play = steady(expression_logger(&log));
         for _ in 0..30 {
             step(&mut tracker, &mut play, &finger(4, 12));
         }
@@ -1109,7 +1185,7 @@ mod tests {
     fn expression_uses_strongest_finger() {
         let log: Log = RefCell::new(Vec::new());
         let mut tracker = TouchTracker::new([0u16; 24], false);
-        let mut play = PlayInfo::new(expression_logger(&log));
+        let mut play = steady(expression_logger(&log));
         for _ in 0..25 {
             step(&mut tracker, &mut play, &[(2, 60), (16, 110)]);
         }

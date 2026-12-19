@@ -97,7 +97,7 @@ cd crates/touch_algo && cargo build && cargo test --target host-tuple  # 信号�
 
 - 動作モード（Piano / Violin）は 2026-11-13 に無くした。今は Violin の形だけで、Piano の処理は後で足す
 - ノートと CC は ch 2 (`MIDI_CH_VIOLIN` = 1)。電極 2 つで 1 ノート（`ELECTRODES_PER_NOTE`）、ノート 0 は `NOTE_OFFSET`（55）。SWAM Solo Strings 向けで、Expression (CC11) を送らないと音が出ない（`doc/midi_spec.md`）。Expression（CC11、弓速）は `PlayInfo` が depth（発音中で最大の指、1〜127、指が無いとき 10）から作り、`touch_task` が Note On の前に送る。圧力センサは Bow Pressure（CC80、弓圧）に割り当てる（`doc/touch_analysis.md` §4.3）
-- ベロシティは音量ではなく音の立ち上がりを変えるもの。depth が 0 から `NOTE_ON_DEPTH`（50）まで上がる時間（前後の周期で補間）を、表（10ms 以下 127・25ms で 80・100ms で 30・300ms 以上 10）でベロシティにする。はじいたときは、最大の depth まで上がった速さで表から求め、90 の方へ 1/4 に縮める（`doc/touch_analysis.md` §4.2）。Expression は Note On の直前にベロシティと同じ値にし、200ms かけて depth の値へ戻す（§4.3。Move では連動させない）。Move の Note On のベロシティは動く速さで決める（ゆっくりほど低く、SWAM でポルタメントになる。`doc/touch_analysis.md` §4.4）
+- ベロシティは音量ではなく音の立ち上がりを変えるもの。depth が 0 から `NOTE_ON_DEPTH`（50）まで上がる時間（前後の周期で補間）を、表（10ms 以下 127・25ms で 80・100ms で 30・300ms 以上 10）でベロシティにする。はじいたときは、最大の depth まで上がった速さで表から求め、90 の方へ 1/4 に縮める（`doc/touch_analysis.md` §4.2）。Expression は Note On の直前にベロシティと同じ値にし、200ms かけて depth の値へ戻す（§4.3。Move では連動させない）。送る CC11 には小さな揺れ（`EXPRESSION_WOBBLE`）を足す。Move の Note On のベロシティは動く速さで決める（ゆっくりほど低く、SWAM でポルタメントになる。`doc/touch_analysis.md` §4.4）
 - ビブラート（CC1 Depth・CC19 Rate）は、position の山と谷から求める（1.5〜8Hz、山と谷の差 0.3 電極以上、1 往復で判定。`doc/touch_analysis.md` §4.4）。ビブラートの間はノートを変えない。OLED page 1 の Vibrato に速さ（Hz）を出す
 - 左右スイッチの同時押しで設定画面（page 4、`SETTING_MODE=true`）に入り、エラーコードと診断値（最小・最大・回数）もクリアされる。設定画面で設定する項目は今は無い。設定画面にいる間はタッチ・圧力の基準値補正（タッチは `touch_algo` の校正: 基準値の速い追従と noise_floor の計測）を行うので、センサーに触れないこと
 
