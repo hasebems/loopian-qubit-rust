@@ -7,7 +7,7 @@
 - 2026/2 より開発開始。2025 年に開発した Arduino 版 Loopian::QUBIT の機能を Rust に移植
 - `#![no_std]` / `#![no_main]`、Embassy の非同期タスクで構成し、RP2350 の 2 つのコアを使い分ける
 - リングに触れた位置をノートに変換して USB MIDI（ch 2）で送る。SWAM Solo Strings（Violin）向け
-    - 触れる深さ（depth）から Expression（CC11、弓速）を作る。触れる速さで、Note On のベロシティ（音の立ち上がり）を決める
+    - 触れる深さ（depth）から Expression（CC11、弓速）を作る。触れる速さで、Note On のベロシティ（音の立ち上がり）と、出だしの Expression を決める
     - 指を揺らすとビブラート（CC1・CC19）、指を滑らせると隣のノートへ移る（ポルタメント）
     - 圧力センサは Bow Pressure（CC80、弓圧）に割り当てる（センサを ADC につなぐまでは送らない）
 - 仕様の詳細は `doc/touch_analysis.md`（タッチの解析）と `doc/midi_spec.md`（SWAM の MIDI）

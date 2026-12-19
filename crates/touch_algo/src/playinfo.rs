@@ -52,13 +52,13 @@ pub const FLICK_DEPTH: i16 = 30;
 pub const NOTE_ON_TIMEOUT_US: u32 = 300_000;
 /// ベロシティの表（2026-11-14、ユーザー）: 立ち上がりの時間が VELOCITY_FAST_US 以下で VELOCITY_MAX、
 /// VELOCITY_KNEE_US で VELOCITY_KNEE、VELOCITY_MID_US で VELOCITY_MID、NOTE_ON_TIMEOUT_US 以上で VELOCITY_MIN。
-/// その間は直線でつなぐ
-pub const VELOCITY_MAX: u8 = 110;
+/// その間は直線でつなぐ。2026-12-19 に VELOCITY_MAX を 110 → 127、VELOCITY_KNEE を 70 → 80（ユーザー。速い側を広げる）
+pub const VELOCITY_MAX: u8 = 127;
 /// VELOCITY_MAX になる立ち上がりの時間（µs）。補間で求まる最も短い時間の見当（仮）
 pub const VELOCITY_FAST_US: u32 = 10_000;
-/// 普通の押し方（立ち上がりの時間 13〜24ms 程度）が 70〜110 に散らばるよう、速い側を急にする点。
+/// 普通の押し方（立ち上がりの時間 13〜24ms 程度）が 80〜120 に散らばるよう、速い側を急にする点。
 /// 前は 10ms の 110 から 100ms の 30 まで 1 本の直線で、普通の押し方が 98〜107 に固まっていた（2026-11-14）
-pub const VELOCITY_KNEE: u8 = 70;
+pub const VELOCITY_KNEE: u8 = 80;
 pub const VELOCITY_KNEE_US: u32 = 25_000;
 pub const VELOCITY_MID: u8 = 30;
 pub const VELOCITY_MID_US: u32 = 100_000;
@@ -67,7 +67,7 @@ pub const VELOCITY_MIN: u8 = 10;
 /// はじいたときのベロシティの中心（2026-11-14）。最大の depth まで上がった速さで表から求めた値を、
 /// この値の方へ 1 / FLICK_SPREAD_DIV に縮める（それほど差はつけない。ユーザー）
 pub const VELOCITY_FLICK: u8 = 90;
-/// はじいたときに、表の値と VELOCITY_FLICK の差をこの数で割る（表の 10〜110 が 70〜95 になる）
+/// はじいたときに、表の値と VELOCITY_FLICK の差をこの数で割る（表の 10〜127 が 70〜99 になる）
 pub const FLICK_SPREAD_DIV: i32 = 4;
 /// Expression（CC11。SWAM では弓速で、主に音量を決める。doc/touch_analysis.md §4.3）は depth から作る（2026-11-14）。
 /// 発音中の指のうち、ならした depth が最大のものを 1〜127 に制限して送る。変換テーブルは後で決める
@@ -77,6 +77,12 @@ pub const EXPRESSION_IDLE: u8 = 10;
 /// depth をならす 1 次の LPF の係数（y += α (depth − y)）。10ms 毎の解析で時定数は約 15ms。
 /// 細かいちらつきだけを取る。境目の電極（key5 など）のゆっくりした揺れ（数十〜数百 ms）は通る
 const EXPRESSION_LPF_ALPHA: f32 = 0.5;
+/// Note On の直前の Expression を、ベロシティ × この数にする（2026-12-19、ユーザー。同じ値）。
+/// depth のままでは、depth が大きくなる前に離れるタップの音が小さいため。速く触れたときほど大きく始まる
+pub const EXPRESSION_PER_VELOCITY: f32 = 1.0;
+/// Note On からこの時間（µs）をかけて、Expression をベロシティの値から depth の値へ少しずつ戻す（直線で混ぜる）。
+/// タップ（50ms 以下）の間は、ほぼベロシティの値が残る長さにする
+pub const EXPRESSION_RETURN_US: u32 = 200_000;
 /// 前に送った値との差がこれ未満なら送らない（MIDI を送りすぎない）。端（1・127・EXPRESSION_IDLE）は必ず送る
 const EXPRESSION_DEADBAND: u8 = 2;
 
@@ -221,6 +227,8 @@ struct Voice {
     release_start_us: Option<u32>,   // depth が平均の RELEASE_START_PERMILLE を割った時刻（補間）
     release_us: Option<u32>,         // 測った離す時間（µs）。新しい指で None に戻す
     expr_depth: f32, // 発音中の、LPF でならした depth（Expression を作る）。見失った周期は 0 に向かう
+    note_on_us: u32, // Note On を出した時刻（Expression をベロシティの値から戻す）
+    expression: f32, // この指の Expression（1〜127 に制限する前）
     velocity: u8,        // Note On のベロシティ（つなぎ目を越えたときの Note On も同じ値を使う）
     motion: Motion,      // 指の動き: ビブラートと、動く速さ（ポルタメント。doc/touch_analysis.md §4.4）
 }
@@ -240,6 +248,8 @@ impl Voice {
         release_start_us: None,
         release_us: None,
         expr_depth: 0.0,
+        note_on_us: 0,
+        expression: 0.0,
         velocity: VELOCITY_MAX,
         motion: Motion::INITIAL,
     };
@@ -290,6 +300,14 @@ impl Voice {
     fn onset_lost(&mut self) -> Option<u8> {
         (self.max_depth > FLICK_DEPTH).then(|| self.flick_velocity())
     }
+    /// この指の Expression を求める（doc/touch_analysis.md §4.3）。Note On のときはベロシティの値で、
+    /// EXPRESSION_RETURN_US をかけて、ならした depth へ直線で戻す
+    fn update_expression(&mut self, now_us: u32) {
+        let elapsed = now_us.wrapping_sub(self.note_on_us).min(EXPRESSION_RETURN_US);
+        let r = elapsed as f32 / EXPRESSION_RETURN_US as f32; // 0（Note On）→ 1（戻り終わった）
+        let attack = self.velocity as f32 * EXPRESSION_PER_VELOCITY;
+        self.expression = attack + (self.expr_depth - attack) * r;
+    }
     /// 発音中に、この周期の depth で離す速さを測る（doc/touch_analysis.md §4.2「離す速さ」）。
     /// 指を見失った周期（`Track::None`）は depth 0 として呼ぶ（区間が消えたので下がったとみなす）
     /// - 離し始める前: depth を平均に足す。平均の RELEASE_START_PERMILLE を割ったら、割った時刻（補間）を覚える
@@ -297,6 +315,7 @@ impl Voice {
     ///   RELEASE_START_PERMILLE 以上に戻ったら（離しかけて戻した）、測り直す
     fn measure_release(&mut self, depth: i16, now_us: u32) {
         self.expr_depth += EXPRESSION_LPF_ALPHA * (depth.max(0) as f32 - self.expr_depth);
+        self.update_expression(now_us);
         let (d0, t0) = (self.prev_depth, self.prev_time_us);
         self.prev_depth = depth;
         self.prev_time_us = now_us;
@@ -446,7 +465,7 @@ where
                 _ => None,
             };
             if let Some(velocity) = velocity {
-                self.note_start(i, location, velocity, layout);
+                self.note_start(i, location, velocity, layout, now_us);
             }
         }
         for (i, tp) in tps.iter().enumerate() {
@@ -460,13 +479,15 @@ where
         }
     }
     /// ノートを決めて Note On を出し、発音中にする
-    fn note_start(&mut self, i: usize, location: f32, velocity: u8, layout: Layout) {
+    fn note_start(&mut self, i: usize, location: f32, velocity: u8, layout: Layout, now_us: u32) {
         let note = note_from_location(NEW_NOTE, location, layout).ok();
         let voice = &mut self.voices[i];
         voice.note = note;
         voice.velocity = velocity;
         voice.state = VoiceState::Sounding;
         voice.expr_depth = voice.prev_depth.max(0) as f32;
+        voice.note_on_us = now_us;
+        voice.update_expression(now_us);
         // SWAM は Note On の時点の Expression でアタックを決めることがあるので、Note On の前に送る
         self.send_expression(true);
         if let Some(note) = note {
@@ -526,13 +547,13 @@ where
         }
         self.voices[i].note = None;
     }
-    /// 今の Expression（doc/touch_analysis.md §4.3）: 発音中の指のうち、ならした depth が最大のものを
+    /// 今の Expression（doc/touch_analysis.md §4.3）: 発音中の指の値（`Voice::update_expression`）のうち、最大のものを
     /// 1〜127 に制限する。発音中の指が無ければ EXPRESSION_IDLE
     fn expression(&self) -> u8 {
         self.voices
             .iter()
             .filter(|v| v.state == VoiceState::Sounding)
-            .map(|v| v.expr_depth)
+            .map(|v| v.expression)
             .fold(None, |m: Option<f32>, d| Some(m.map_or(d, |m| m.max(d))))
             .map_or(EXPRESSION_IDLE, |d| (d + 0.5).clamp(1.0, 127.0) as u8)
     }
@@ -703,7 +724,7 @@ mod tests {
             log.borrow().as_slice(),
             &[(STATUS_NOTE_ON, 2 + NOTE_OFFSET, onset_velocity(35_000))]
         );
-        assert_eq!(onset_velocity(35_000), 65);
+        assert_eq!(onset_velocity(35_000), 73);
     }
 
     /// 軽く触れたまま: NOTE_ON_DEPTH に届かず下がりもしなければ、NOTE_ON_TIMEOUT_US で VELOCITY_MIN
@@ -736,11 +757,11 @@ mod tests {
         assert!(log.borrow().is_empty());
         step(&mut tracker, &mut play, &[(4, 35)]);
         // 上がり始め 5ms、最大 45 は 30ms: 25ms で 35 上がったので、50 までの 40 は約 28.6ms。
-        // 表では 68 で、90 との差 −22 の 1/4（−5）だけ下げて 85
-        assert_eq!(onset_velocity(28_571), 68);
+        // 表では 78 で、90 との差 −12 の 1/4（−3）だけ下げて 87
+        assert_eq!(onset_velocity(28_571), 78);
         assert_eq!(
             log.borrow().as_slice(),
-            &[(STATUS_NOTE_ON, 2 + NOTE_OFFSET, 85)]
+            &[(STATUS_NOTE_ON, 2 + NOTE_OFFSET, 87)]
         );
         // 区間が消えたら、そのまま見失った周期にも Note On を出す（下がったとみなす）
         let log: Log = RefCell::new(Vec::new());
@@ -750,11 +771,11 @@ mod tests {
             step(&mut tracker, &mut play, &[(4, v)]);
         }
         step(&mut tracker, &mut play, &[]);
-        // 上がり始め 5ms、最大 45 は 20ms: 15ms で 35 なので、50 までは約 17.1ms。表では 91 で、91 に縮めても 90
-        assert_eq!(onset_velocity(17_142), 91);
+        // 上がり始め 5ms、最大 45 は 20ms: 15ms で 35 なので、50 までは約 17.1ms。表では 105 で、90 との差 15 の 1/4（3）だけ上げて 93
+        assert_eq!(onset_velocity(17_142), 105);
         assert_eq!(
             log.borrow().as_slice(),
-            &[(STATUS_NOTE_ON, 2 + NOTE_OFFSET, 90)]
+            &[(STATUS_NOTE_ON, 2 + NOTE_OFFSET, 93)]
         );
         for _ in 0..10 {
             step(&mut tracker, &mut play, &[]);
@@ -802,14 +823,14 @@ mod tests {
         );
     }
 
-    /// ベロシティの表: 10ms 以下で 110、25ms で 70、100ms で 30、300ms 以上で 10。その間は直線
+    /// ベロシティの表: 10ms 以下で 127、25ms で 80、100ms で 30、300ms 以上で 10。その間は直線
     #[test]
     fn onset_velocity_table() {
         assert_eq!(onset_velocity(0), VELOCITY_MAX);
         assert_eq!(onset_velocity(VELOCITY_FAST_US), VELOCITY_MAX);
-        assert_eq!(onset_velocity(17_500), 90);
+        assert_eq!(onset_velocity(17_500), 103);
         assert_eq!(onset_velocity(VELOCITY_KNEE_US), VELOCITY_KNEE);
-        assert_eq!(onset_velocity(55_000), 54);
+        assert_eq!(onset_velocity(55_000), 60);
         assert_eq!(onset_velocity(VELOCITY_MID_US), VELOCITY_MID);
         assert_eq!(onset_velocity(200_000), 20);
         assert_eq!(onset_velocity(NOTE_ON_TIMEOUT_US), VELOCITY_MIN);
@@ -851,10 +872,10 @@ mod tests {
             let v = log.borrow()[0].2;
             v
         }
-        assert_eq!(onset_velocity(20_000), 83);
-        assert_eq!(run(10_000), 83);
-        assert_eq!(run(12_000), 83);
-        assert_eq!(run(15_000), 83);
+        assert_eq!(onset_velocity(20_000), 96);
+        assert_eq!(run(10_000), 96);
+        assert_eq!(run(12_000), 96);
+        assert_eq!(run(15_000), 96);
     }
 
     /// リングでつなぎ目を越えたら、Move せず、Note Off → Note On でノートが変わる（§4.1）
@@ -956,8 +977,8 @@ mod tests {
         assert_eq!(log.borrow().len(), 1); // Note On だけ（音は切れていない）
     }
 
-    /// Expression: 最初の解析で EXPRESSION_IDLE を送る。Note On の直前に、その周期の depth（1〜127）を送る。
-    /// 発音中は LPF でならした depth を送り、離れたら EXPRESSION_IDLE に戻す
+    /// Expression: 最初の解析で EXPRESSION_IDLE を送る。Note On の直前に、ベロシティの値を送る。
+    /// ベロシティの値から戻り終わったら、LPF でならした depth を送り、離れたら EXPRESSION_IDLE に戻す
     #[test]
     fn expression_follows_depth() {
         let log: Log = RefCell::new(Vec::new());
@@ -974,10 +995,14 @@ mod tests {
         assert_eq!(
             log.borrow().as_slice(),
             &[
-                (STATUS_CC, MIDI_CC_EXPRESSION, 80),
+                (STATUS_CC, MIDI_CC_EXPRESSION, VELOCITY_MAX),
                 (STATUS_NOTE_ON, 2 + NOTE_OFFSET, VELOCITY_MAX)
             ]
         );
+        for _ in 0..EXPRESSION_RETURN_US / PERIOD_US {
+            step(&mut tracker, &mut play, &[(4, 80)]);
+        }
+        assert_eq!(play.expression(), 80);
         log.borrow_mut().clear();
         // 80 → 100: LPF（α 0.5）で 90、95 … と近づく
         step(&mut tracker, &mut play, &[(4, 100)]);
@@ -1006,13 +1031,73 @@ mod tests {
         assert_eq!(events.last(), Some(&(STATUS_CC, MIDI_CC_EXPRESSION, EXPRESSION_IDLE)));
     }
 
+    /// Note On の直前の CC11 はベロシティと同じ値で、EXPRESSION_RETURN_US をかけて depth の値へ戻る
+    #[test]
+    fn expression_starts_from_velocity() {
+        // 速く触れた: 127 から depth 60 へ下がっていく
+        let log: Log = RefCell::new(Vec::new());
+        let mut tracker = TouchTracker::new([0u16; 12], false);
+        let mut play = PlayInfo::new(expression_logger(&log));
+        step(&mut tracker, &mut play, &[]);
+        log.borrow_mut().clear();
+        step(&mut tracker, &mut play, &[(4, 60)]);
+        assert_eq!(
+            log.borrow().as_slice(),
+            &[
+                (STATUS_CC, MIDI_CC_EXPRESSION, VELOCITY_MAX),
+                (STATUS_NOTE_ON, 2 + NOTE_OFFSET, VELOCITY_MAX)
+            ]
+        );
+        let mut values = Vec::new();
+        for _ in 0..25 {
+            step(&mut tracker, &mut play, &[(4, 60)]);
+            values.push(play.expression());
+        }
+        assert!(values.windows(2).all(|w| w[0] >= w[1]), "{values:?}");
+        assert_eq!(values[4], 110); // 50ms: 127 と 60 を 3:1 で混ぜる
+        assert_eq!(values[9], 94); // 100ms: 半分ずつ
+        assert_eq!(values[19], 60); // 200ms: depth の値
+        assert_eq!(values[24], 60);
+
+        // ゆっくり触れた（ベロシティ 73）: 73 から depth 100 へ上がっていく
+        let mut tracker = TouchTracker::new([0u16; 12], false);
+        let mut play = PlayInfo::new(expression_logger(&log));
+        for v in [20, 30, 40, 50, 60] {
+            step(&mut tracker, &mut play, &[(4, v)]);
+        }
+        assert_eq!(play.expression(), 73);
+        let mut last = play.expression();
+        for _ in 0..30 {
+            step(&mut tracker, &mut play, &[(4, 100)]);
+            assert!(play.expression() >= last);
+            last = play.expression();
+        }
+        assert_eq!(last, 100);
+    }
+
+    /// Move の Note On（ベロシティはポルタメントの速さ）では、Expression をベロシティに合わせない
+    #[test]
+    fn move_does_not_touch_expression() {
+        let log: Log = RefCell::new(Vec::new());
+        let mut tracker = TouchTracker::new([0u16; 12], false);
+        let mut play = PlayInfo::new(expression_logger(&log));
+        for _ in 0..30 {
+            step(&mut tracker, &mut play, &finger(4, 12));
+        }
+        log.borrow_mut().clear();
+        step(&mut tracker, &mut play, &finger(6, 12));
+        assert!(log.borrow().iter().any(|e| e.0 == STATUS_NOTE_MOVED));
+        assert!(log.borrow().iter().all(|e| e.0 != STATUS_CC));
+        assert_eq!(play.expression(), 100);
+    }
+
     /// Expression は、発音中の指のうち depth が最大のもの
     #[test]
     fn expression_uses_strongest_finger() {
         let log: Log = RefCell::new(Vec::new());
         let mut tracker = TouchTracker::new([0u16; 24], false);
         let mut play = PlayInfo::new(expression_logger(&log));
-        for _ in 0..5 {
+        for _ in 0..25 {
             step(&mut tracker, &mut play, &[(2, 60), (16, 110)]);
         }
         assert_eq!(play.expression(), 110);

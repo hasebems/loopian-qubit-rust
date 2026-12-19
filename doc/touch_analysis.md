@@ -190,18 +190,19 @@ position = Σ (pad_num × output[pad_num]) / depth
 - 指を保持している周期（`Track::None`）の depth は、その周期に測った値ではないので、補間に使わない（§3.5）。前の周期は、最後に depth を測った `Followed` の周期とする
 - 解析の間隔は実際の時刻の差を使う（§3.8）
 
-**ベロシティの表（`onset_velocity(T)`）**: 次の点を直線でつなぐ（2026-11-14、ユーザー）。
+**ベロシティの表（`onset_velocity(T)`）**: 次の点を直線でつなぐ（2026-11-14、ユーザー。2026-12-19 に速い側を広げた）。
 
 | 立ち上がりの時間 T | ベロシティ |
 |---|---|
-| `VELOCITY_FAST_US`（10ms、仮）以下 | `VELOCITY_MAX`（110） |
-| `VELOCITY_KNEE_US`（25ms） | `VELOCITY_KNEE`（70） |
+| `VELOCITY_FAST_US`（10ms、仮）以下 | `VELOCITY_MAX`（127） |
+| `VELOCITY_KNEE_US`（25ms） | `VELOCITY_KNEE`（80） |
 | 100ms | 30 |
 | 300ms（`NOTE_ON_TIMEOUT_US`）以上 | `VELOCITY_MIN`（10） |
 
 - 上限の時間が過ぎた（軽く触れたまま）ときは 10。はじいたときは下記
-- 110 になる時間（10ms）は、補間で求まる最も短い時間の見当として決めた
-- 25ms で 70 の点は、2026-11-14 に足した（ユーザー）。初めは 10ms の 110 から 100ms の 30 まで 1 本の直線で、普通の押し方（立ち上がりの時間 13〜24ms）が 98〜107 に固まった。速い側を急にして、70〜110 に散らばるようにした
+- 2026-12-19 に、最大を 110 → 127、25ms の点を 70 → 80 にした（ユーザー。タップの音が小さいので、速く触れたときを強く出すため）。この節の下の、記録に当てはめたベロシティの値は、変える前のもの
+- 最大になる時間（10ms）は、補間で求まる最も短い時間の見当として決めた
+- 25ms の点は、2026-11-14 に 70 で足した（ユーザー）。初めは 10ms の 110 から 100ms の 30 まで 1 本の直線で、普通の押し方（立ち上がりの時間 13〜24ms）が 98〜107 に固まった。速い側を急にして、70〜110 に散らばるようにした
 
 **はじいたときのベロシティ（2026-11-14 決定・実装）**: 通常の Note On と同じく、立ち上がりの速さで決める（ユーザー。depth の最大値・下がり始めるまでの時間と比べて選んだ）。ただし、それほど差はつけない（ユーザー）。
 
@@ -214,8 +215,8 @@ position = Σ (pad_num × output[pad_num]) / depth
     - 上がり始めた時刻は、通常の Note On と同じもの（`rise_start_us`）。最大の depth の時刻は、測定中に最大を更新した周期の時刻
     - ベロシティの意味（音の立ち上がりの速さ）が通常の Note On と揃い、`NOTE_ON_DEPTH` に届いたタップより、届かない弱いタップのほうが低く出る
     - 最大の手前では上がり方が鈍るので、その分だけ遅く見える（12.90s は 32 → 33 とほとんど止まっている）
-- 表（`onset_velocity(T)`）の値を、`VELOCITY_FLICK`（90）の方へ縮める: `ベロシティ = VELOCITY_FLICK + (onset_velocity(T) − VELOCITY_FLICK) / FLICK_SPREAD_DIV`。`FLICK_SPREAD_DIV` は 4（2026-11-14、ユーザー。2 と比べて決めた）。表の 10〜110 が 70〜95 になる
-- 実装: `Voice::flick_velocity`。`Voice` に最大の depth を測った周期の時刻（`peak_time_us`）を足した。テストは `flick_sounds`（下がった周期で 85、見失った周期で 90）
+- 表（`onset_velocity(T)`）の値を、`VELOCITY_FLICK`（90）の方へ縮める: `ベロシティ = VELOCITY_FLICK + (onset_velocity(T) − VELOCITY_FLICK) / FLICK_SPREAD_DIV`。`FLICK_SPREAD_DIV` は 4（2026-11-14、ユーザー。2 と比べて決めた）。表の 10〜127 が 70〜99 になる
+- 実装: `Voice::flick_velocity`。`Voice` に最大の depth を測った周期の時刻（`peak_time_us`）を足した。テストは `flick_sounds`（下がった周期で 87、見失った周期で 93）
 - 指を見失った周期に「はじく」と判断したとき（`onset_lost`）も、同じく最大の depth の時刻までで求める
 
 記録 `qubit_20261114_090248.qlog` に当てはめた結果（25ms の点を足した後の `replay_algo`。立ち上がりの時間は 10ms 毎の周期として計算した概算。記録のフレームは約 4.9ms 毎なので、実際の解析の間隔は 9.4〜14ms に揺れる）:
@@ -237,11 +238,11 @@ position = Σ (pad_num × output[pad_num]) / depth
 
 実装（2026-11-14、`crates/touch_algo/src/playinfo.rs`）:
 
-- 定数: `NOTE_ON_DEPTH` = 50、`FLICK_DEPTH` = 30、`VELOCITY_MAX` = 110・`VELOCITY_FAST_US` = 10ms、`VELOCITY_KNEE` = 70・`VELOCITY_KNEE_US` = 25ms、`VELOCITY_MID` = 30・`VELOCITY_MID_US` = 100ms、`VELOCITY_MIN` = 10、`VELOCITY_FLICK` = 90・`FLICK_SPREAD_DIV` = 4（はじいたとき）。`VELOCITY_FAST`・`VELOCITY_SLOW` は消した
+- 定数: `NOTE_ON_DEPTH` = 50、`FLICK_DEPTH` = 30、`VELOCITY_MAX` = 127・`VELOCITY_FAST_US` = 10ms、`VELOCITY_KNEE` = 80・`VELOCITY_KNEE_US` = 25ms、`VELOCITY_MID` = 30・`VELOCITY_MID_US` = 100ms、`VELOCITY_MIN` = 10、`VELOCITY_FLICK` = 90・`FLICK_SPREAD_DIV` = 4（はじいたとき）。`VELOCITY_FAST`・`VELOCITY_SLOW` は消した
 - `PlayInfo` は前の解析の時刻（`last_update_us`）を持つ。最初の解析と、前の解析から 50ms（`MAX_PERIOD_US`）より離れているときは、10ms（`NOMINAL_PERIOD_US`）前とみなす
 - `Voice` は、上がり始めた時刻（`rise_start_us`）と、前に depth を測った周期の depth・時刻（`prev_depth`・`prev_time_us`）を持つ。検出した周期（`start_onset`）では、前の周期を「前の解析の時刻・depth 0」とする
 - 補間は `cross_time`、ベロシティの表は `onset_velocity(立ち上がりの時間)`
-- テスト: ゆっくり押す（立ち上がりの時間 35ms で 65）、軽く触れたまま（10）、はじく（90）、かすっただけ、表の各点、補間、解析の間隔（10・12・15ms）と検出した周期の depth（20・24・30）が違っても同じ速さなら同じベロシティ（立ち上がり 20ms で 83）
+- テスト: ゆっくり押す（立ち上がりの時間 35ms で 73）、軽く触れたまま（10）、はじく（87・93）、かすっただけ、表の各点、補間、解析の間隔（10・12・15ms）と検出した周期の depth（20・24・30）が違っても同じ速さなら同じベロシティ（立ち上がり 20ms で 96）
 - 記録を `replay_algo`（間引き 10ms）に通した結果:
     - `qubit_20261114_090248.qlog`: 押す 7 回が 74〜102、一番ゆっくり押した 1 回が 58、50 に届いたタップ 3 回が 92〜102、届かなかったタップ 2 回が 82・83（はじく）。最大 20 のタップ 1 回は鳴らない（25ms の点と、はじいたときの速さを足した後）
     - `qubit_20261027_211117.qlog`: Note On 2 件（70・76）
@@ -262,7 +263,7 @@ position = Σ (pad_num × output[pad_num]) / depth
 - 記録 `qubit_20261114_090248.qlog` で測った、離すときの内訳（50ms のとき）: depth が最大の 90% を割ってから指を見失うまで約 30〜80ms（depth は 10ms 毎に 20〜25 ずつ下がり、最後の 2〜3 周期は 6〜20 の小さな尾）、見失ってから Note Off まで 39〜49ms（保持の時間）。合わせて約 60〜130ms
 - 他の要因: 信号処理の遅れ（メディアン 3 点と移動平均 2 点で約 15ms。触れるときも同じだけ遅れる）、チップの測定周期（8ms）と、指が遠ざかっても少しの間は容量が残ること
 - 20ms にした結果（`replay_algo` 相当、間引き 10ms）: Note Off が 20〜35ms（多くは 29〜30ms）早くなった。Note On の件数（13 件）は変わらず、途切れによる Note Off・Note On の出直しは出なかった
-- depth の下がり方で Note Off を出す（指を見失う前に出す）案も考えた。音の消え方は Note Off より前に決まる話なので、Note Off のベロシティで伝えるのでは遅い（ユーザー）。消え方は CC11（Expression。今は圧力から送っている）で作るか、先に Note Off を出して音源のリリースで伸ばすか、を後で考える
+- depth の下がり方で Note Off を出す（指を見失う前に出す）案も考えた。音の消え方は Note Off より前に決まる話なので、Note Off のベロシティで伝えるのでは遅い（ユーザー）。消え方は CC11（Expression。このときは圧力から送っていた。今は depth から作る。§4.3）で作るか、先に Note Off を出して音源のリリースで伸ばすか、を後で考える
 
 #### 離す速さ（2026-11-14 決定・実装）
 
@@ -306,8 +307,9 @@ position = Σ (pad_num × output[pad_num]) / depth
 4. `NOTE_ON_DEPTH` を 50 にし、立ち上がりの時間を補間で求め、ベロシティの表を改める — 2026-11-14 済み
 5. はじいたときのベロシティを、最大の depth まで上がった速さで決める — 2026-11-14 済み
 6. 保持の時間を 20ms にし、離す速さを測る — 2026-11-14 済み
+7. ベロシティの表の速い側を広げ（最大 127、25ms で 80）、Note On のときの Expression をベロシティと連動させる（§4.3） — 2026-12-19 済み
 
-### 4.3 Expression と Bow Pressure（2026-11-14 決定・実装）
+### 4.3 Expression と Bow Pressure（2026-11-14 決定・実装、2026-12-19 に Expression をベロシティと連動）
 
 SWAM の Violin では、Expression（CC11）は弓の速さで主に音量を、Bow Pressure は弓が弦に掛ける重さで主に音色（低いと Flautando、高いと Scratch）を決める。別のパラメータである（`doc/midi_spec.md`）。**depth を Expression に、ADC の圧力を Bow Pressure に割り当てる（ユーザー）。** 指で触れる強さ・広さが音量、物理的に押す力が弓の重さになる。指を離すと depth が下がって Expression が下がるので、音の消え方が Note Off の前に決まる（§4.2「Note Off のタイミング」の課題への答えにもなる）。
 
@@ -315,16 +317,31 @@ QUBIT の「圧力センサ」（`pressure_task`・`PRESSURE`）は、前は CC1
 
 **Expression（depth → CC11）**: `PlayInfo` が作り、`touch_task`（Core1）が `MIDI_TX` に入れる（Note On と同じ経路）。
 
-- 使う指: 発音中の指のうち、depth が最大のもの（ユーザー。最後に Note On した指より、こちらがよい）
-- 値: ならした depth を 1〜127 に制限して、そのまま使う（ユーザー）
+- 使う指: 発音中の指のうち、値が最大のもの（ユーザー。最後に Note On した指より、こちらがよい）
+- 値: ならした depth を 1〜127 に制限して、そのまま使う（ユーザー）。ただし Note On から 200ms の間は、ベロシティの値と混ぜる（下記）
 - 発音中の指が無いとき: `EXPRESSION_IDLE`（10）（ユーザー）
+- **Note On のときはベロシティと連動させる**（2026-12-19、ユーザー）: Note On の直前に、CC11 を**ベロシティと同じ値**（`EXPRESSION_PER_VELOCITY` = 1.0 倍）にして送り、その後 **200ms**（`EXPRESSION_RETURN_US`）かけて、depth の値へ少しずつ戻す（2 つの値を直線で混ぜる）
+
+      ```
+      CC11 = ベロシティ + (ならした depth − ベロシティ) × (Note On からの時間 / 200ms)    （200ms 以降は depth のまま）
+      ```
+
+    - etude と SWAM で弾いて、よい結果になることを確かめた（2026-12-19、ユーザー）。比 1.0 と 200ms は、この値で決まりとする
+    - タップ（50ms 以下）は、depth が大きくなる前に指が離れるので、depth のままでは音が小さいため。SWAM の音量は主に Expression で決まり、ベロシティを上げるだけでは足りない（`doc/midi_spec.md`）
+    - タップかどうかは判定しない。Note On の時点では、`NOTE_ON_DEPTH` に届いたタップを普通に押したものと見分けられないため
+    - 速く触れるとベロシティの値（最大 127）から下がり、ゆっくり触れると低い値から上がる。例: ベロシティ 127・depth 60 なら、直前 127 → 50ms で 110 → 100ms で 94 → 200ms で 60
+    - 200ms は、タップの間（50ms）はほぼベロシティの値が残るように決めた（50ms の時点で、ベロシティの値が 3/4 残る）
+    - Move の Note On では連動させない。Move のベロシティは動く速さ（ポルタメント。§4.4）で、音量とは関係が無いため。つなぎ目を越えたとき（§4.1）も、同じ指が続いているので連動させない
+    - 指が 2 本以上あるときは、指毎に求めた値の最大を送る。先に大きく鳴っている指があれば、後の指のベロシティは CC11 に出ない（SWAM の CC11 は 1 つで、全体に効く）
+    - SWAM のマニュアル（p.104）の Martelé も、Note On でベロシティと Expression を両方高くし、その後 Expression を下げる。CC11 がどのくらいの速さで音に反映されるかは、マニュアルに書かれていない
+    - 実装: `Voice::update_expression`。テスト: `expression_starts_from_velocity`・`move_does_not_touch_expression`
 - ならし方: depth に 1 次の LPF（`EXPRESSION_LPF_ALPHA` = 0.5。10ms 毎の解析で時定数は約 15ms）。指を見失った周期（`Track::None`）は 0 に向かう
     - 記録 `qubit_20261114_090248.qlog` では、押している間の depth の周期毎の変化は平均 1〜1.5 で、key5 の上でも細かいノイズは見えなかった。全体の揺れ（p-p 20〜24）は、押し込んでいく間のゆっくりした変化（演奏そのもの）
     - key5 などの境目の電極のゆっくりした揺れ（数十〜数百 ms、`doc/touch_baseline.md` §3.12）は、この LPF では通る。消すには時定数を数百 ms にする必要があり、Expression が指に遅れ、離すときの消え方も鈍る。音で気になったら考える
 - 送り方: 前に送った値との差が `EXPRESSION_DEADBAND`（2）未満なら送らない。端の値（1・127・`EXPRESSION_IDLE`）に変わったときは送る
-- 順番: Note On の周期は、CC11 を Note On より先に送る（SWAM は Note On の時点の Expression でアタックを決めることがある。そのときの値は、その周期の depth）。CC11 を `pressure_task`（Core0）が Atomic を読んで送る形も考えたが、Note On より最大 10ms 遅れて届くことがあるので、`MIDI_TX` に入れることにした（ユーザー）
+- 順番: Note On の周期は、CC11 を Note On より先に送る（SWAM は Note On の時点の Expression でアタックを決めることがある）。CC11 を `pressure_task`（Core0）が Atomic を読んで送る形も考えたが、Note On より最大 10ms 遅れて届くことがあるので、`MIDI_TX` に入れることにした（ユーザー）
 - 最初の解析で `EXPRESSION_IDLE` を送る（SWAM は CC11 を送らないと音が出ない）
-- 記録 `qubit_20261114_090248.qlog`（20.6 秒）を通すと、CC11 は 206 件（平均 10 件/秒。depth が変わっている間は最大 100 件/秒）。どの Note On も、直前に CC11（53〜55 など）が出ている
+- 記録 `qubit_20261114_090248.qlog`（20.6 秒）を通すと、CC11 は 206 件（平均 10 件/秒。depth が変わっている間は最大 100 件/秒）。どの Note On も、直前に CC11（53〜55 など。ベロシティと連動させる前の値）が出ている
 - 実装: `PlayInfo::expression`・`send_expression`、`Voice::expr_depth`（発音中に `measure_release` で更新）。テスト: `expression_follows_depth`・`expression_uses_strongest_finger`。qubit_etude のイベントの一覧には CC11 を入れない（数が多く、一覧が埋まるため）
 
 **Bow Pressure（ADC → CC80）**: `pressure_task`（Core0）が、今までの CC11 と同じ計算（基準値・変換テーブル・送らない幅・1 回の変化量の上限）で CC80 を送る（`src/touch/pressure.rs`）。
