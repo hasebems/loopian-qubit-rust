@@ -110,7 +110,7 @@ pub static PERIOD_OVERRUN: AtomicU32 = AtomicU32::new(0);
 // MIDI_TX の最大使用数とあふれた回数: queue_midi (touch_task, pressure_task)
 pub static MIDI_TX_MAX_USED: AtomicU32 = AtomicU32::new(0);
 pub static MIDI_TX_OVERFLOW: AtomicU32 = AtomicU32::new(0);
-// I2C1 の通信 1 回の時間（成功したものだけ）: touch_task (read_touch のスキャン) → OLED の I2C 診断ページ (page 6)。
+// I2C0・I2C1（2 系統を合わせた値）の通信 1 回の時間（成功したものだけ）: touch_task (read_touch のスキャン) → OLED の I2C 診断ページ (page 6)。
 // スキャン時間の内訳を見るため（doc/hw96_check.md §2.1）
 pub static I2C_SELECT_TIME: TimeStat = TimeStat::new(); // PCA9544 の ch の選択
 pub static I2C_READ_TIME: TimeStat = TimeStat::new(); // AT42QT1070 の 6 キーの読み取り

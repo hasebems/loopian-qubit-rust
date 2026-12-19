@@ -17,9 +17,9 @@
 | 機能 | デバイス | 接続 |
 |---|---|---|
 | マイコン | Seeed XIAO RP2350 | |
-| タッチセンサ | AT42QT1070 ×16（6 キー × 16 = 96 キー） | I2C1（GP6/GP7）、PCA9544 ×4 で切り替え。I2C0（GP0/GP1）と 2 系統に分ける予定 |
+| タッチセンサ | AT42QT1070 ×16（6 キー × 16 = 96 キー） | I2C0（GP0/GP1）と I2C1（GP6/GP7）の 2 系統。それぞれ PCA9544 ×2 で切り替え |
 | 表示 | SSD1306 OLED | PIO の I2C（GP3/GP4） |
-| スイッチ | 左右 2 個 | PCF8574（PIO の I2C）の P0（左）・P1（右） |
+| スイッチ | 左右 2 個 | PCF8574（PIO の I2C）の P6（左）・P7（右） |
 | リング LED | NeoPixel（RGBW）×96 | GP5、PIO0 + DMA |
 | 圧力センサ | 3ch | ADC（GP26/27/28） |
 | 内蔵 LED | ハートビート／エラーコード表示 | GP25 |
@@ -35,7 +35,7 @@
 Core1: タッチ                                  Core0: 入出力
 ┌────────────────────────────────┐            ┌────────────────────────────────────────────┐
 │ touch_task（10ms 周期）         │            │ midi_tx_task    ──► USB MIDI 送信           │
-│   スキャン (I2C1)               │  MIDI_TX   │ midi_rx_task    ◄── USB MIDI 受信           │
+│   スキャン (I2C0・I2C1)         │  MIDI_TX   │ midi_rx_task    ◄── USB MIDI 受信           │
 │     ▼                           │ ─────────► │ usb_task                                    │
 │   信号処理（基準値・ノイズ）    │            │ pressure_task   ADC → 圧力 → CC80           │
 │     ▼                           │  TOUCH0-3  │ ringled_task    NeoPixel の描画             │

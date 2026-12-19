@@ -1,5 +1,5 @@
 use embassy_rp::i2c::{self, I2c};
-use embassy_rp::peripherals::I2C1;
+use embassy_rp::peripherals::{I2C0, I2C1};
 use embassy_time::{Duration, Instant, Ticker, with_timeout};
 use portable_atomic::Ordering;
 
@@ -16,28 +16,31 @@ use crate::touch;
 use touch_algo::playinfo::STATUS_NOTE_MOVED;
 
 //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-//      Touch Task (Core1): I2C1 を専有し、スキャン → 信号処理（touch_algo）→ 解析 →
+//      Touch Task (Core1): I2C0・I2C1 を専有し、スキャン → 信号処理（touch_algo）→ 解析 →
 //      ノートイベントの生成を scan_period_us() 毎に行う。ノートイベントは MIDI 送信キューに入れる
 //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 #[embassy_executor::task]
-pub async fn touch_task(mut i2c: I2c<'static, I2C1, i2c::Async>) {
+pub async fn touch_task(
+    mut i2c0: I2c<'static, I2C0, i2c::Async>,
+    mut i2c1: I2c<'static, I2C1, i2c::Async>,
+) {
     use touch_algo::electrode::{ElectrodeSignal, ElectrodeState, Params, State};
     use touch_algo::playinfo::PlayInfo;
     use touch_algo::touch::TouchTracker;
 
     // 初期化は失敗しても全チャネルを続けるので、すべての I2C がタイムアウト（3ms）しても終わる時間にする。
-    // 96 キーで 16ch ×（切替＋初期化）＋ 4 台の切断 = 約 108ms
+    // 2 系統を同時に初期化するので 1 系統分: 8ch ×（切替＋初期化）＋ 2 台の切断 = 約 54ms
     const TOUCH_INIT_TIMEOUT_MS: u64 = 150;
 
     // AT42QT1070 と PCA9544 の生成
     let pca = devices::pca9544::Pca9544::new();
-    let mut at42 = devices::at42qt::At42Qt1070::new();
+    let at42 = devices::at42qt::At42Qt1070::new();
 
     // --- init phase ---
     let mut read_touch = touch::read_touch::ReadTouch::new(); // タッチイベントの状態を保持する構造体を生成
     let touch_init_result = with_timeout(
         Duration::from_millis(TOUCH_INIT_TIMEOUT_MS),
-        read_touch.init_touch_sensors(&pca, &mut at42, &mut i2c),
+        touch::read_touch::ReadTouch::init_touch_sensors(&pca, &at42, &mut i2c0, &mut i2c1),
     )
     .await;
     if !matches!(touch_init_result, Ok(true)) {
@@ -109,7 +112,7 @@ pub async fn touch_task(mut i2c: I2c<'static, I2C1, i2c::Async>) {
 
         // タッチセンサのスキャン
         read_touch
-            .touch_sensor_scan(&pca, &mut at42, &mut i2c)
+            .touch_sensor_scan(&pca, &at42, &mut i2c0, &mut i2c1)
             .await;
         SCAN_TIME.record(cycle_start.elapsed().as_micros() as u32);
 

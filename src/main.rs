@@ -150,12 +150,13 @@ fn main() -> ! {
     };
 
     // I2C（doc/hw96_firmware261114.md §1）
-    // - I2C1 (SDA=GP6, SCL=GP7): タッチセンサ。割り込みを Core1 で処理させるため、Core1 の中で生成する
+    // - I2C0 (SDA=GP0, SCL=GP1)・I2C1 (SDA=GP6, SCL=GP7): タッチセンサ（§5。etude・no_pca9544 では I2C1 だけ）。
+    //   割り込みを Core1 で処理させるため、Core1 の中で生成する
     //   （embassy-rp は new_async を呼んだコアの NVIC で割り込みを有効にする）
-    // - I2C0 (SDA=GP0, SCL=GP1): タッチセンサの 2 系統目にする（§5。まだつないでいない）
     // - PIO の I2C (SDA=GP3, SCL=GP4): OLED とスイッチの PCF8574。Core0 の ui_task が使う
     let mut i2c_config = I2cConfig::default();
     i2c_config.frequency = 400_000;
+    let (i2c0_peri, i2c0_scl, i2c0_sda) = (p.I2C0, p.PIN_1, p.PIN_0);
     let (i2c1_peri, i2c1_scl, i2c1_sda) = (p.I2C1, p.PIN_7, p.PIN_6);
 
     // PIO1 / OLED とスイッチの I2C。PIO0 は NeoPixel が使い、Common<PIO0> を ringled_task に渡すので、別の PIO にする。
@@ -193,10 +194,11 @@ fn main() -> ! {
         p.CORE1,
         unsafe { &mut *core::ptr::addr_of_mut!(CORE1_STACK) },
         move || {
-            // I2C1 はここ（Core1）で生成し、割り込みを Core1 で処理させる
+            // I2C0・I2C1 はここ（Core1）で生成し、割り込みを Core1 で処理させる
+            let i2c0 = I2c::new_async(i2c0_peri, i2c0_scl, i2c0_sda, Irqs, i2c_config);
             let i2c1 = I2c::new_async(i2c1_peri, i2c1_scl, i2c1_sda, Irqs, i2c_config);
             let executor1 = EXECUTOR1.init(Executor::new());
-            executor1.run(|spawner| match tasks::touch::touch_task(i2c1) {
+            executor1.run(|spawner| match tasks::touch::touch_task(i2c0, i2c1) {
                 Ok(token) => spawner.spawn(token),
                 Err(_) => error::set(error::SPAWN_TOUCH),
             });

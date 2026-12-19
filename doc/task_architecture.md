@@ -14,12 +14,12 @@
 |---|---|---|
 | 役割 | USB・MIDI・圧力・リング LED・OLED・スイッチ・内蔵 LED | タッチのスキャン → 信号処理 → 解析 → ノートイベントの生成 |
 | タスク | midi_tx、midi_rx、usb、pressure、ringled、ui、status_led、debug_stream（feature） | touch |
-| バス | PIO の I2C（GP3/GP4、PIO1）: OLED・PCF8574（スイッチ） | I2C1（GP6/GP7）: PCA9544 / AT42QT1070。I2C0（GP0/GP1）もセンサーにする（`hw96_firmware261114.md` §5） |
-| 割り込み | USB, ADC, PIO0, PIO1, DMA | I2C1（Core1 で `new_async` を呼ぶ） |
+| バス | PIO の I2C（GP3/GP4、PIO1）: OLED・PCF8574（スイッチ） | I2C0（GP0/GP1）・I2C1（GP6/GP7）: PCA9544 / AT42QT1070（`hw96_firmware261114.md` §5） |
+| 割り込み | USB, ADC, PIO0, PIO1, DMA | I2C0, I2C1（Core1 で `new_async` を呼ぶ） |
 
 - Core1 にはタッチの処理だけを置く。スキャンした直後に同じコアで信号処理と解析を行うので、スキャンと解析の周期がずれず、Core0 の処理に待たされることも無い
 - 各コアは独立した Embassy の `Executor`（協調型）を持つ
-- embassy-rp は、`new_async`（I2C）や `Pio::new` を呼んだコアの NVIC で割り込みを有効にする。I2C1 は Core1 の中で生成し、割り込みも Core1 で処理させる。`bind_interrupts!` の `Irqs` は両コアで共通
+- embassy-rp は、`new_async`（I2C）や `Pio::new` を呼んだコアの NVIC で割り込みを有効にする。I2C0・I2C1 は Core1 の中で生成し、割り込みも Core1 で処理させる。`bind_interrupts!` の `Irqs` は両コアで共通
 - RP2350 の 2 つのコア（Cortex-M33）はどちらも FPU を持つので、Core1 で f32 の計算をしてよい
 - `pressure_task`（ADC）は Core0 に置く。Core1 の周期を乱す要因を増やさないため
 
@@ -29,7 +29,7 @@
 
 | タスク | コア | 周期・起動 | 内容 |
 |---|---|---|---|
-| `touch_task` | 1 | `Ticker`（`scan_period_us()`、既定 10ms） | I2C1 を専有。タッチセンサの初期化、スキャン、信号処理（`touch_algo::electrode`）、解析（`TouchTracker` → `PlayInfo`）。ノートイベントと Expression（CC11）を `MIDI_TX` に入れ、タッチ位置を `TOUCH0-3` に公開（§4.1） |
+| `touch_task` | 1 | `Ticker`（`scan_period_us()`、既定 10ms） | I2C0・I2C1 を専有し、2 系統を同時に読む。タッチセンサの初期化、スキャン、信号処理（`touch_algo::electrode`）、解析（`TouchTracker` → `PlayInfo`）。ノートイベントと Expression（CC11）を `MIDI_TX` に入れ、タッチ位置を `TOUCH0-3` に公開（§4.1） |
 | `midi_tx_task` | 0 | `MIDI_TX` の受信で起動 | USB MIDI の `Sender` を専有し、送る（§4.2） |
 | `midi_rx_task` | 0 | USB の受信で起動 | USB MIDI を受信する。受信ノートを `RINGLED_RX_BITS` に反映する処理は止めている（`SHOW_RX_NOTES` = false） |
 | `usb_task` | 0 | 常駐 | USB デバイスの駆動（`main.rs`） |
@@ -44,7 +44,7 @@
 ```
 Core1                                        Core0
 touch_task                                   midi_tx_task ──► USB MIDI
-  スキャン (I2C1)                                 ▲
+  スキャン (I2C0・I2C1)                           ▲
     ▼                                            │ MIDI_TX (Channel、コアをまたぐ)
   信号処理 (touch_algo::electrode)                │
     ▼                                            ├────────── pressure_task ◄── ADC
@@ -168,7 +168,7 @@ OLED の診断ページで、周期の安定や処理の遅れを確かめる。
     - `MIDI_TX` のキューの最大使用数（`MIDI_TX_MAX_USED`）、あふれた回数（`MIDI_TX_OVERFLOW`）
     - エラーコード
 - **page 6（I2C 診断）**: スキャン時間の内訳
-    - I2C1 の通信 1 回の時間: PCA9544 の ch の選択（`I2C_SELECT_TIME`）、AT42QT1070 の 6 キーの読み取り（`I2C_READ_TIME`）、PCA9544 の切断（`I2C_DISCONNECT_TIME`）
+    - I2C0・I2C1 の通信 1 回の時間（今は 2 系統を合わせた値）: PCA9544 の ch の選択（`I2C_SELECT_TIME`）、AT42QT1070 の 6 キーの読み取り（`I2C_READ_TIME`）、PCA9544 の切断（`I2C_DISCONNECT_TIME`）
     - hi/lo ずれの読み直しの回数（`I2C_REREAD_COUNT`）、失敗の回数（`I2C_FAIL_COUNT`）
     - OLED・スイッチの PIO の I2C で、バスを戻した回数（`UI_BUS_RECOVERY_COUNT`、`UI bus Rcv`）
 

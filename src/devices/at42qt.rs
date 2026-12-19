@@ -14,7 +14,7 @@ impl At42Qt1070 {
     }
 
     /// 初期化
-    pub async fn init<I2C>(&mut self, i2c: &mut I2C) -> Result<(), I2C::Error>
+    pub async fn init<I2C>(&self, i2c: &mut I2C) -> Result<(), I2C::Error>
     where
         I2C: embedded_hal_async::i2c::I2c,
     {
@@ -29,7 +29,7 @@ impl At42Qt1070 {
     }
 
     /// 1キーの Key Signal を読み取る（key: 0-6）
-    pub async fn read_1key<I2C>(&mut self, i2c: &mut I2C, key: u8) -> Result<u16, I2C::Error>
+    pub async fn read_1key<I2C>(&self, i2c: &mut I2C, key: u8) -> Result<u16, I2C::Error>
     where
         I2C: embedded_hal_async::i2c::I2c,
     {
@@ -40,7 +40,7 @@ impl At42Qt1070 {
     }
     /// 6キーの Key Signal を読み取る
     pub async fn read_6key<I2C>(
-        &mut self,
+        &self,
         i2c: &mut I2C,
         result: &mut [u16; 6],
     ) -> Result<(), I2C::Error>

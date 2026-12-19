@@ -34,9 +34,9 @@ cd crates/touch_algo && cargo build && cargo test --target host-tuple  # 信号�
 
 | 機能 | ピン / 周辺 | 備考 |
 |---|---|---|
-| I2C0 (400kHz) | SDA=GP0 (D6), SCL=GP1 (D7) | タッチセンサの 2 系統目（まだ使っていない。`doc/hw96_firmware261114.md` §5） |
-| I2C1 (400kHz) | SDA=GP6, SCL=GP7 | PCA9544 ×4 (0x70–0x73)。`touch_task` (Core1) が専有 |
-| タッチセンサ | PCA9544 の各 ch 先に AT42QT1070 (0x1B) | 4台×4ch=16個 ×6キー = 96キー |
+| I2C0 (400kHz) | SDA=GP0 (D6), SCL=GP1 (D7) | PCA9544 ×2 (0x70・0x71)、キー 48–95。`touch_task` (Core1) が専有。`etude`・`no_pca9544` ではセンサー無し |
+| I2C1 (400kHz) | SDA=GP6, SCL=GP7 | PCA9544 ×2 (0x70・0x71)、キー 0–47。`touch_task` (Core1) が専有。`etude`・`no_pca9544` のセンサーはこちら |
+| タッチセンサ | PCA9544 の各 ch 先に AT42QT1070 (0x1B) | 2系統×2台×4ch=16個 ×6キー = 96キー。キー番号は I2C1 → I2C0 の順で、その中は PCA9544 → ch の順（`doc/hw96_firmware261114.md` §5.3） |
 | PIO の I2C (400kHz) | SDA=GP3 (D10), SCL=GP4 (D9), PIO1 SM0 | SSD1306 OLED (0x3C)・PCF8574 (0x20、スイッチ)。`ui_task` (Core0) が専有 |
 | NeoPixel (RGBW) | GP5, PIO0 SM0 + DMA_CH0 | 96 LED のリング |
 | ADC (圧力センサ) | GP26/27/28, DMA_CH1 | 3ch |
@@ -51,8 +51,8 @@ cd crates/touch_algo && cargo build && cargo test --target host-tuple  # 信号�
 デュアルコアで、各コアが独立した Embassy `Executor` を持つ。Core1 はタッチの処理だけ、Core0 は入出力を受け持つ（設計は `doc/task_architecture.md`）。タスクの本体は `src/tasks/`、一覧は `src/tasks/mod.rs`。
 
 **Core1**
-- `touch_task`: I2C1 を専有。`Ticker` で `scan_period_us()`（既定は `SCAN_PERIOD_US` = 10ms）毎に、スキャン（`read_touch`）→ 信号処理（`touch_algo::electrode` の `ElectrodeSignal`。ノイズ除去・基準値）→ `touch_algo::touch` の `TouchTracker` で depth・position を求めて追跡 → `touch_algo::playinfo` の `PlayInfo` で演奏情報（Note On/Off・ビブラート）にして `MIDI_TX` へ、をひと続きに行う。信号処理と解析は、前の解析から `ANALYSIS_PERIOD_US`（10ms）経ったフレームで行う。`touch_algo` の時間（指を保持する時間・Note On までの時間・ビブラート）は、周期の数ではなく実時間（`TouchTracker::update` に渡す µs）で数えるので、解析の間隔が延びても時間の感覚はずれない（`doc/touch_analysis.md` §3.8）。中央値フィルタ・平滑化はサンプルの数のまま。フレームの数ではなく時刻で決めるので、スキャンが周期を超えても解析の間隔は平均 10ms に保たれる。周期を超えたら `PERIOD_OVERRUN` を数えて `ticker.reset()` し、遅れた周期を取り戻さない。起動後 `TOUCH_STARTUP_SETTLE_MS`（500ms）はチップが自身を校正しているので、信号処理にも解析にも渡さない。その後 `touch_algo` が基準値を初期取得し（300ms）、続けてキー毎のノイズ幅（noise_floor）を自動で測る間（3 秒、`doc/touch_baseline.md` §3.12）は output が 0。この間はセンサーに触れないこと（触れていたキーの noise_floor は既定値になる）。その後も Running の間は、noise_floor を常に測り直す（負の振れで上げ、5 秒毎に |delta| の最大より大きければ 1 下げる。§3.12）。終わるまで `TOUCH_CALIBRATING` が true で、OLED の起動画面（page 0）に `Calibrating...` が点滅する。OLED の POINT 表示（キー 0〜5）は output
-- I2C1 は Core1 の中で `I2c::new_async` する。embassy-rp は呼び出したコアの NVIC で割り込みを有効にするので、こうすると I2C1 の割り込みも Core1 で処理される
+- `touch_task`: I2C0・I2C1 を専有し、2 系統を `join` で同時に読む。`Ticker` で `scan_period_us()`（既定は `SCAN_PERIOD_US` = 10ms）毎に、スキャン（`read_touch`）→ 信号処理（`touch_algo::electrode` の `ElectrodeSignal`。ノイズ除去・基準値）→ `touch_algo::touch` の `TouchTracker` で depth・position を求めて追跡 → `touch_algo::playinfo` の `PlayInfo` で演奏情報（Note On/Off・ビブラート）にして `MIDI_TX` へ、をひと続きに行う。信号処理と解析は、前の解析から `ANALYSIS_PERIOD_US`（10ms）経ったフレームで行う。`touch_algo` の時間（指を保持する時間・Note On までの時間・ビブラート）は、周期の数ではなく実時間（`TouchTracker::update` に渡す µs）で数えるので、解析の間隔が延びても時間の感覚はずれない（`doc/touch_analysis.md` §3.8）。中央値フィルタ・平滑化はサンプルの数のまま。フレームの数ではなく時刻で決めるので、スキャンが周期を超えても解析の間隔は平均 10ms に保たれる。周期を超えたら `PERIOD_OVERRUN` を数えて `ticker.reset()` し、遅れた周期を取り戻さない。起動後 `TOUCH_STARTUP_SETTLE_MS`（500ms）はチップが自身を校正しているので、信号処理にも解析にも渡さない。その後 `touch_algo` が基準値を初期取得し（300ms）、続けてキー毎のノイズ幅（noise_floor）を自動で測る間（3 秒、`doc/touch_baseline.md` §3.12）は output が 0。この間はセンサーに触れないこと（触れていたキーの noise_floor は既定値になる）。その後も Running の間は、noise_floor を常に測り直す（負の振れで上げ、5 秒毎に |delta| の最大より大きければ 1 下げる。§3.12）。終わるまで `TOUCH_CALIBRATING` が true で、OLED の起動画面（page 0）に `Calibrating...` が点滅する。OLED の POINT 表示（キー 0〜5）は output
+- I2C0・I2C1 は Core1 の中で `I2c::new_async` する。embassy-rp は呼び出したコアの NVIC で割り込みを有効にするので、こうすると I2C の割り込みも Core1 で処理される
 
 **Core0**
 - `midi_tx_task`: `MIDI_TX` のパケットを USB MIDI に送る（USB への送信はこのタスクだけ）
@@ -80,7 +80,7 @@ cd crates/touch_algo && cargo build && cargo test --target host-tuple  # 信号�
 - `src/tasks/`: タスク本体（ループ・周期・共有状態の読み書き）。計算や描画のロジックは `touch/`・`ui/` に置く
 - `src/constants.rs`: キー数・MIDI チャンネル・スキャン周期など。`etude`（12 キー）・`no_pca9544`（6 キー）feature でキー数が変わる
 - `src/devices/`: I2C デバイスの最小ドライバ（`at42qt`, `pca9544`, `ssd1306`, `pcf8574`）。I2C を所有せず、呼び出し毎に `&mut I2C` を借用する。`pio_i2c` は PIO で動く I2C のマスター（embedded-hal-async の `I2c` を実装。NACK・打ち切りの後はバスを戻し、回数を page 6 の `UI bus Rcv` に出す）
-- `src/touch/read_touch.rs`: PCA9544 の ch 切替と AT42QT の生値（Key Signal）の読み込み、hi/lo ずれの読み直し。チップの基準値は使わない。ch 順は `CH_CONVERSION`（`[0, 1, 2, 3]`、そのまま）で決まり、キー番号は読み取り順のまま（回転しない）
+- `src/touch/read_touch.rs`: PCA9544 の ch 切替と AT42QT の生値（Key Signal）の読み込み、hi/lo ずれの読み直し。バス 1 系統分の `scan_bus` を 2 つ同時に走らせる。バス毎の台数は `constants.rs` の `PCA9544_NUM_DEVICES`。チップの基準値は使わない。ch 順は `CH_CONVERSION`（`[0, 1, 2, 3]`、そのまま）で決まり、キー番号は読み取り順のまま（回転しない）
 - `src/touch/pressure.rs`: ADC の移動平均基準値（上昇 / 下降で追従率を変える）と Bow Pressure（CC80）の変換テーブル。送る CC はパケットとして返し、送信はタスク側が行う
 - `src/ui/oled_display.rs`: OLED ページ描画（page 0–3 と 5（診断）・6（I2C 診断）を左右スイッチで巡回、4 は設定画面、10 以降はデモ）
 - `src/ui/ringled.rs`: NeoPixel の描画ロジック
@@ -113,7 +113,7 @@ cd crates/touch_algo && cargo build && cargo test --target host-tuple  # 信号�
 - ヒープ無し。配列は固定長、static は `StaticCell`（`make_static!` マクロ）で確保する
 - Core1 のスタックは `CORE1_STACK_SIZE` = 16KB（`TouchTracker`・`PlayInfo` は 96 キーで合わせて約 0.9KB。2026-11-15 にビブラートの位置の履歴を消して約 4.6KB から減った）、Core0 は `memory.x` の `_stack_size` = 8KB。大きな配列をタスク内のローカル変数に置くときはスタック量に注意する
 - 処理時間や周期超過は OLED の診断ページ（page 5）で確認できる。計測値は `shared.rs` の `SCAN_TIME` / `ANALYSIS_TIME` / `UI_DRAW_TIME`（`TimeStat`）、`PERIOD_OVERRUN`、`MIDI_TX_MAX_USED` / `MIDI_TX_OVERFLOW`
-- スキャン時間の内訳は I2C 診断ページ（page 6）で確認できる。I2C1 の通信 1 回の時間（`I2C_SELECT_TIME`・`I2C_READ_TIME`・`I2C_DISCONNECT_TIME`）と、hi/lo ずれの読み直し（`I2C_REREAD_COUNT`）・失敗（`I2C_FAIL_COUNT`）の回数
+- スキャン時間の内訳は I2C 診断ページ（page 6）で確認できる。I2C0・I2C1 の通信 1 回の時間（2 系統を合わせた値。`I2C_SELECT_TIME`・`I2C_READ_TIME`・`I2C_DISCONNECT_TIME`）と、hi/lo ずれの読み直し（`I2C_REREAD_COUNT`）・失敗（`I2C_FAIL_COUNT`）の回数
 - 感度などのチューニング値は各モジュール先頭の `const` にまとまっている（`pressure.rs`, `read_touch.rs`, `touch_algo` の `touch.rs`・`playinfo.rs`）と `touch_algo::electrode` の `Params::DEFAULT`。調整の意図を日本語コメントで残す
 - 決まっていないこと（未決の仕様・仮の値・まだ確かめていないこと・未実装の機能・見つけて直していない問題）は `doc/not_yet.md` にだけ書き、関係する設計書の節を出典として添える。96 キーのハードを待っているものは `doc/hw96_check.md` にだけ書く。設計書には決まったこととその理由だけを書き、「未決事項」の節は作らない。決まったら not_yet（hw96_check）から消して、設計書に書く（2026-11-21、ユーザー。同じことを何か所にも書くと、直し忘れと確かめる手間が増えるため）
 - `doc/` の Markdown は設計メモ・作業記録。`doc/_old/` は git 管理外の古い資料置き場（改修前の OLED ダブルバッファの説明 `double_buffering.md` など）

@@ -30,7 +30,8 @@ pub const TOUCH_STARTUP_SETTLE_MS: u64 = 500;
 
 // Message for Ringled / touch callback status
 
-// キー数の構成: 本番 4ch×4台 (96キー)、etude 2ch×1台 (12キー)、no_pca9544 直結1個 (6キー)。
+// キー数の構成: 本番 4ch×4台 (I2C0・I2C1 に 2台ずつ、96キー)、etude 2ch×1台 (I2C1 だけ、12キー)、
+// no_pca9544 直結1個 (I2C1 だけ、6キー)。doc/hw96_firmware261114.md §5.3
 // CI の clippy --all-features で両方が有効になるので、no_pca9544 を優先する
 #[cfg(not(any(feature = "etude", feature = "no_pca9544")))]
 pub const PCA9544_NUM_CHANNELS: u8 = 4; // PCA9544のチャネル数
@@ -40,13 +41,18 @@ pub const PCA9544_NUM_CHANNELS: u8 = 2; // PCA9544のチャネル数 (etude)
 pub const PCA9544_NUM_CHANNELS: u8 = 1; // PCA9544 無しで直結 (no_pca9544)
 
 #[cfg(not(any(feature = "etude", feature = "no_pca9544")))]
-pub const PCA9544_NUM_DEVICES: u8 = 4; // PCA9544の台数
+pub const PCA9544_NUM_DEVICES: [u8; 2] = [2, 2]; // バス毎 [I2C1, I2C0]（キー番号の順）のPCA9544の台数。アドレスはどちらも 0x70 から
 #[cfg(any(feature = "etude", feature = "no_pca9544"))]
-pub const PCA9544_NUM_DEVICES: u8 = 1; // PCA9544の台数 (etude / no_pca9544)
+pub const PCA9544_NUM_DEVICES: [u8; 2] = [1, 0]; // I2C0 にはセンサーが無い (etude / no_pca9544)
 pub const AT42QT_KEYS_PER_DEVICE: usize = 6; // AT42QT1070
 
-pub const TOTAL_CH: usize = (PCA9544_NUM_CHANNELS * PCA9544_NUM_DEVICES) as usize;
-pub const TOTAL_QT_KEYS: usize = TOTAL_CH * AT42QT_KEYS_PER_DEVICE;
+/// バスにつながるキーの数（bus は PCA9544_NUM_DEVICES の添字。I2C の番号ではない）
+const fn bus_keys(bus: usize) -> usize {
+    PCA9544_NUM_DEVICES[bus] as usize * PCA9544_NUM_CHANNELS as usize * AT42QT_KEYS_PER_DEVICE
+}
+/// I2C1 のキーの数。キー番号は I2C1 のキーが先で、この番号から I2C0 のキーが続く
+pub const I2C1_KEYS: usize = bus_keys(0);
+pub const TOTAL_QT_KEYS: usize = I2C1_KEYS + bus_keys(1);
 pub const NUM_LEDS: usize = TOTAL_QT_KEYS;
 // 電極がリングに並んでいるか（最後の電極と電極 0 が隣り合う）。etude・no_pca9544 の試験用の基板は一列
 pub const TOUCH_RING: bool = !cfg!(any(feature = "etude", feature = "no_pca9544"));

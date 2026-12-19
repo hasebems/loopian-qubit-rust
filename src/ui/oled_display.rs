@@ -393,7 +393,7 @@ async fn display_diag(buffer: &mut OledBuffer, pacer: &mut DrawPacer) {
     .await;
 }
 
-/// I2C 診断ページ（page 6）: I2C1 の通信 1 回の時間（µs、最小・平均・最大）と、読み直し・失敗の回数、OLED・スイッチのバスを戻した回数。
+/// I2C 診断ページ（page 6）: I2C0・I2C1（2 系統を合わせた値）の通信 1 回の時間（µs、最小・平均・最大）と、読み直し・失敗の回数、OLED・スイッチのバスを戻した回数。
 /// スキャン時間の内訳を見るため（doc/hw96_check.md §2.1）。設定画面に入るとリセットされる
 async fn display_i2c_diag(buffer: &mut OledBuffer, pacer: &mut DrawPacer) {
     use core::sync::atomic::Ordering;
