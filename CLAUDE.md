@@ -44,7 +44,7 @@ cd crates/touch_algo && cargo build && cargo test --target host-tuple  # 信号�
 | 内蔵 LED | GP25 | Active Low。ハートビート / エラーコード表示 |
 | USB | USB MIDI (VID 0x1209 / PID 0x3691) | |
 
-回路図は `mcuboard_schematic.pdf`、I2C ロックアップの調査記録は `doc/i2c_problem260802.md`。ハードウェアの改修は `doc/hw_modify.md`。この表は 2 回目の改修（§8: OLED とスイッチを PIO の I2C へ、I2C0 をセンサーへ）の後の基板のもので、`dual_i2c_touch` ブランチのファームはこの基板でしか OLED もスイッチも使えない（改修前の基板では、エラー 42・52 になる）。
+回路図は `mcuboard_schematic.pdf`、I2C ロックアップの調査記録は `doc/i2c_problem260802.md`。ハードウェアの改修は `doc/hw_modify.md`。この表は 2 回目の改修（§8: OLED とスイッチを PIO の I2C へ、I2C0 をセンサーへ）の後の基板のもので、今のファームはこの基板でしか OLED もスイッチも使えない（改修前の基板では、エラー 42・52 になる。改修前の基板用のファームはタグ `before-dual-i2c`）。
 
 ## アーキテクチャ
 
