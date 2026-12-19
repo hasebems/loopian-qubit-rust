@@ -59,7 +59,7 @@ cd crates/touch_algo && cargo build && cargo test --target host-tuple  # 信号�
 - `usb_task`: USB デバイス駆動（`main.rs`）
 - `midi_rx_task`: USB MIDI を受信する。受信した Note On/Off を `RINGLED_RX_BITS` に反映する処理は、今は止めている（`SHOW_RX_NOTES` = false。動作モードを無くして Violin の形にしたため）
 - `pressure_task`: 10ms 毎に ADC 3ch をサンプリングし、`PRESSURE` を算出。Bow Pressure（CC80）を `MIDI_TX` へ（最初の 1 回は初期値）。圧力センサを ADC につなぐまでは送らない（`pressure.rs` の `BOW_PRESSURE_ENABLED` = false。2026-11-14）
-- `ringled_task`: 20ms 毎に `TOUCH0-3` と `RINGLED_RX_BITS` を読んで NeoPixel を描画（書き込みのタイムアウトは 15ms）
+- `ringled_task`: 20ms 毎に `TOUCH0-3`・`TOUCH_EXPRESSION`・`RINGLED_RX_BITS` を読んで NeoPixel を描画。タッチ位置の白の明るさは、指毎の Expression（0〜127）の 2 乗に比例し、音が出るまでは光らない（書き込みのタイムアウトは 15ms）
 - `ui_task`: 100ms 毎にスイッチを判定してページを切り替え、OLED は 200ms 毎（5fps）に描画して PIO の I2C で転送。スイッチは同じバスの PCF8574 から読み、読めなかった回は前回の状態のままとする（エラー 52）。描画（1 画面 約 3ms）はテキスト 1 行・図形 1 つ毎に `yield_now` で他のタスクに順番を譲る（`DrawPacer`、`doc/task_architecture.md` §4.4.1）。診断ページの `Drw` は 1 回に Core0 を止めた最長の時間
 - `status_led_task`: 内蔵 LED（ハートビート / エラーコード）
 - `debug_stream_task`（`debug_stream` feature のみ）: `DEBUG_FRAMES` のタッチの生値を USB CDC で PC に送り、PC からのコマンドを受ける。この feature ではスキャン周期の既定が 2ms になり、PC の `period` コマンドで 2 / 5 / 10 / 20ms に変えられる。Note On/Off を EVENT として送る。PC の `start` で FRAME を送り始めたフレームから、`touch_task` は信号処理と解析を起動直後の状態に戻す（PC の解析と比べるため。`doc/debug_env.md` §5.2）

@@ -7,7 +7,7 @@ use portable_atomic::Ordering;
 use crate::Irqs;
 use crate::constants::*;
 use crate::error;
-use crate::shared::{RINGLED_RX_BITS, TOUCH0, TOUCH1, TOUCH2, TOUCH3};
+use crate::shared::{RINGLED_RX_BITS, TOUCH_EXPRESSION, TOUCH0, TOUCH1, TOUCH2, TOUCH3};
 use crate::ui;
 
 // NeoPixel 書き込みのタイムアウト。96 LED の送信は約3.9ms だが、同じ Core0 の ui_task の描画（約3ms、await なし）
@@ -15,7 +15,7 @@ use crate::ui;
 const RINGLED_WRITE_TIMEOUT_MS: u64 = 15;
 
 //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-//      RingLED Task: 共有状態(TOUCH0-3, RXビット)からNeopixelを制御
+//      RingLED Task: 共有状態(TOUCH0-3, TOUCH_EXPRESSION, RXビット)からNeopixelを制御
 //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 #[embassy_executor::task]
 pub async fn ringled_task(
@@ -54,7 +54,10 @@ pub async fn ringled_task(
         let rx_bits: [u32; RINGLED_RX_WORDS] =
             core::array::from_fn(|i| RINGLED_RX_BITS[i].load(Ordering::Relaxed));
 
-        ring_led.render(&mut data, &touch_locations, &rx_bits);
+        let expressions: [u8; MAX_TOUCH_POINTS] =
+            core::array::from_fn(|i| TOUCH_EXPRESSION[i].load(Ordering::Relaxed) as u8);
+
+        ring_led.render(&mut data, &touch_locations, &expressions, &rx_bits);
         // バグ対策: NeoPixel書き込みが固着してもタスク全体が停止しないようタイムアウト保護
         let write_result = with_timeout(
             Duration::from_millis(RINGLED_WRITE_TIMEOUT_MS),

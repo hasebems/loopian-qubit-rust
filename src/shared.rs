@@ -35,6 +35,9 @@ pub static TOUCH0: AtomicI32 = AtomicI32::new(10000);
 pub static TOUCH1: AtomicI32 = AtomicI32::new(10000);
 pub static TOUCH2: AtomicI32 = AtomicI32::new(10000);
 pub static TOUCH3: AtomicI32 = AtomicI32::new(10000);
+// 指毎の Expression（1〜127。発音中でなければ 0）。添字は TOUCH0-3 の番号と同じ: touch_task → ringled_task（白の明るさ）
+pub static TOUCH_EXPRESSION: [AtomicU32; MAX_TOUCH_POINTS] =
+    [const { AtomicU32::new(0) }; MAX_TOUCH_POINTS];
 // 受信Note On/Off状態(1bit/LED)。LED n は [n / 32] の (n % 32) ビット目
 // midi_rx_task, ui_task(全消去) → ringled_task
 pub static RINGLED_RX_BITS: [AtomicU32; RINGLED_RX_WORDS] =

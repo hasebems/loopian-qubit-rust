@@ -8,8 +8,8 @@ use crate::devices;
 use crate::error;
 use crate::shared::{
     ANALYSIS_TIME, ANY_TOUCH, DEBUG_VALUE, PERIOD_OVERRUN, POINT0, POINT1, POINT2, POINT3, POINT4,
-    POINT5, SCAN_TIME, SETTING_MODE, TOUCH_CALIBRATING, TOUCH0, TOUCH1, TOUCH2, TOUCH3,
-    scan_period_us,
+    POINT5, SCAN_TIME, SETTING_MODE, TOUCH_CALIBRATING, TOUCH_EXPRESSION, TOUCH0, TOUCH1, TOUCH2,
+    TOUCH3, scan_period_us,
 };
 use crate::tasks::midi::queue_midi;
 use crate::touch;
@@ -198,7 +198,7 @@ fn on_play_event(status: u8, note: u8, velocity: u8, _location: f32) {
 }
 
 /// 解析の結果を共有状態に書く: タッチ位置 ×100（未タッチは 10000）→ ringled_task・OLED、
-/// 触れているか → pressure_task、Vibrato Speed（Hz ×10。ビブラートでなければ 0）→ OLED（page 1。
+/// 指毎の Expression（発音中でなければ 0）→ ringled_task、触れているか → pressure_task、Vibrato Speed（Hz ×10。ビブラートでなければ 0）→ OLED（page 1。
 /// doc/touch_analysis.md §4.4）
 fn publish_touch_state<F, P>(
     tracker: &touch_algo::touch::TouchTracker<P>,
@@ -212,6 +212,10 @@ fn publish_touch_state<F, P>(
             // 触れていないときの位置は 100.0 なので 10000 になる
             slot.store((tp.get_location() * 100.0) as i32, Ordering::Relaxed);
         }
+    }
+    for (id, slot) in TOUCH_EXPRESSION.iter().enumerate() {
+        let value = play.finger_expression(id).unwrap_or(0);
+        slot.store(value as u32, Ordering::Relaxed);
     }
     ANY_TOUCH.store(tracker.is_any_touched(), Ordering::Relaxed);
     let vibrato = play.vibrato_hz().map_or(0, |hz| (hz * 10.0 + 0.5) as u32);

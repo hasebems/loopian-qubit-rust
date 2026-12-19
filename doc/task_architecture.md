@@ -34,7 +34,7 @@
 | `midi_rx_task` | 0 | USB の受信で起動 | USB MIDI を受信する。受信ノートを `RINGLED_RX_BITS` に反映する処理は止めている（`SHOW_RX_NOTES` = false） |
 | `usb_task` | 0 | 常駐 | USB デバイスの駆動（`main.rs`） |
 | `pressure_task` | 0 | 10ms | ADC 3ch の読み取りと圧力の計算。Bow Pressure（CC80）を `MIDI_TX` に入れる（§4.3） |
-| `ringled_task` | 0 | `Ticker` 20ms | `TOUCH0-3` と `RINGLED_RX_BITS` を読んで NeoPixel を描画。書き込みのタイムアウトは 15ms |
+| `ringled_task` | 0 | `Ticker` 20ms | `TOUCH0-3`・`TOUCH_EXPRESSION`・`RINGLED_RX_BITS` を読んで NeoPixel を描画（§4.4.2）。書き込みのタイムアウトは 15ms |
 | `ui_task` | 0 | スイッチ 100ms、描画 200ms（5fps） | スイッチ（PCF8574）の判定、ページの切替、OLED の描画と転送（§4.4） |
 | `status_led_task` | 0 | 常駐 | 内蔵 LED（ハートビート／エラーコードの点滅） |
 | `debug_stream_task` | 0 | 常駐（`debug_stream` feature のみ） | タッチの生値と Note のイベントを USB CDC で PC に送り、PC のコマンドを受ける（`debug_env.md`） |
@@ -50,7 +50,7 @@ touch_task                                   midi_tx_task ──► USB MIDI
     ▼                                            ├────────── pressure_task ◄── ADC
   解析 (TouchTracker → PlayInfo) ──ノート・CC11──┘     (CC80)
     │                                                  ▲ ANY_TOUCH
-    ├── TOUCH0-3, ANY_TOUCH ──────────────────────────┴──► ringled_task ◄── RINGLED_RX_BITS ◄── midi_rx_task
+    ├── TOUCH0-3, TOUCH_EXPRESSION, ANY_TOUCH ────────┴──► ringled_task ◄── RINGLED_RX_BITS ◄── midi_rx_task
     │
     ├── POINT0-5, DEBUG_VALUE, TOUCH_CALIBRATING ──────────► ui_task (OLED)
     ▲
@@ -139,6 +139,13 @@ loop {
 - **計測**（`UI_DRAW_TIME`）: 譲らずに走った区間のうち最長のもの（1 回に Core0 を止めた最長の時間）を記録する。この値が、MIDI の送信やリング LED の遅れの上限になるため。診断ページの `Drw` に出す。実機では最大約 0.9ms（診断ページで最も長い 21 文字の行）
 - `InterruptExecutor`（`midi_tx_task` を優先度付きで動かす）は使わない。1 回に止める時間が十分に短いため。描画を 10fps に戻すなど、止める時間が再び問題になったら、長い行を区切って譲る・テキストを速く描く専用の関数を作る・`InterruptExecutor` に移す、を考える
 
+#### 4.4.2 リング LED のタッチの表示（2026-12-19、ユーザー）
+
+- タッチ位置の白の明るさを、音の Expression（`touch_analysis.md` §4.3）に連動させる。前は明るさが固定（220）で、点灯と消灯だけだった
+- 送っている CC11 は発音中の指の最大値 1 つだが、LED には**指毎の値**（`PlayInfo::finger_expression`）を使う。指が 2 本以上あるとき、それぞれの強さが見えるようにするため
+- 明るさは Expression の 2 乗に比例させる（127 で 220、100 で約 136、60 で約 49。`ui/ringled.rs` の `touch_white`）。LED の値と見た目の明るさは比例しないため
+- Note On を出すまで（測定中）と、かすっただけのときは光らない。光ることと音が出ることを一致させる
+
 ### 4.5 共有状態（`src/shared.rs`）
 
 共有状態は `src/shared.rs` に集め、それぞれに「書き手・読み手」をコメントで書く。基本は `portable_atomic` の Atomic（`Ordering::Relaxed`）で、各タスクは共有状態をポーリングして独立した周期で動く。イベントのキューで知らせ合わないので、MIDI のイベントが集中したりキューが詰まったりしても、リング LED などの表示はその影響を受けず、周期も各タスクで決められる。キューは MIDI の送信（`MIDI_TX`）だけに使う。
@@ -147,6 +154,7 @@ loop {
 |---|---|---|---|---|
 | `MIDI_TX` | `Channel<MidiPacket, 16>` | touch (C1), pressure (C0) | midi_tx (C0) | コアをまたぐ |
 | `TOUCH0`–`TOUCH3` | `AtomicI32` | touch (C1) | ringled, ui (C0) | タッチ位置 ×100（0–9999）、10000 は未タッチ |
+| `TOUCH_EXPRESSION` | `[AtomicU32; MAX_TOUCH_POINTS]` | touch (C1) | ringled (C0) | 指毎の Expression（1–127）、発音中でなければ 0。添字は `TOUCH0`–`TOUCH3` の番号と同じ |
 | `ANY_TOUCH` | `AtomicBool` | touch (C1) | pressure (C0) | |
 | `POINT0`–`POINT5` | `AtomicU16` | touch (C1) | ui (C0) | キー 0〜5 の `touch_algo` の output |
 | `DEBUG_VALUE` | `AtomicU32` | touch (C1) | ui (C0) | ビブラートの速さ（Hz ×10） |

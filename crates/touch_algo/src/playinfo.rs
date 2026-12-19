@@ -191,6 +191,11 @@ fn onset_velocity(rise_us: u32) -> u8 {
     }
 }
 
+/// Expression を CC の値（1〜127）にする（四捨五入）
+fn expression_to_cc(value: f32) -> u8 {
+    (value + 0.5).clamp(1.0, 127.0) as u8
+}
+
 /// 2 つの周期の間で、depth が target を超えた時刻を直線で補間する（§4.2「立ち上がりの時間の求め方」）。
 /// (t0, d0) が前の周期、(t1, d1) が今の周期。d0 < target <= d1 のときに使う
 fn cross_time(t0: u32, d0: i16, t1: u32, d1: i16, target: i16) -> u32 {
@@ -555,7 +560,15 @@ where
             .filter(|v| v.state == VoiceState::Sounding)
             .map(|v| v.expression)
             .fold(None, |m: Option<f32>, d| Some(m.map_or(d, |m| m.max(d))))
-            .map_or(EXPRESSION_IDLE, |d| (d + 0.5).clamp(1.0, 127.0) as u8)
+            .map_or(EXPRESSION_IDLE, expression_to_cc)
+    }
+    /// 指 i（TouchPoint の id）の Expression（1〜127。CC11 にするのは、発音中の指のうちの最大）。
+    /// 発音中でなければ None。リング LED の明るさに使う
+    pub fn finger_expression(&self, i: usize) -> Option<u8> {
+        self.voices
+            .get(i)
+            .filter(|v| v.state == VoiceState::Sounding)
+            .map(|v| expression_to_cc(v.expression))
     }
     /// Expression が変わったら CC11 を送る。前に送った値との差が EXPRESSION_DEADBAND 未満なら送らない。
     /// ただし端の値（1・127・EXPRESSION_IDLE）に変わったときと、force（Note On の直前）のときは、変わっていれば送る
@@ -1101,10 +1114,20 @@ mod tests {
             step(&mut tracker, &mut play, &[(2, 60), (16, 110)]);
         }
         assert_eq!(play.expression(), 110);
+        // 指毎の値は、それぞれの depth（リング LED の明るさ）。指が無ければ None
+        let fingers = |play: &PlayInfo<_>| {
+            let mut v: Vec<u8> = (0..MAX_TOUCH_POINTS)
+                .filter_map(|i| play.finger_expression(i))
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(fingers(&play), [60, 110]);
         for _ in 0..10 {
             step(&mut tracker, &mut play, &[(2, 60)]);
         }
         assert_eq!(play.expression(), 60);
+        assert_eq!(fingers(&play), [60]);
     }
 
     /// position x（小数）の指（電極 12 個）: x の前後の電極に、x からの距離で減る output を置く

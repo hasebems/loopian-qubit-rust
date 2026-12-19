@@ -5,6 +5,16 @@ use libm::sinf;
 use portable_atomic::Ordering;
 use smart_leds::RGBW;
 
+/// タッチ位置の白の明るさの最大（Expression が 127 のときの、指の中心の LED）
+const TOUCH_WHITE_MAX: f32 = 220.0;
+
+/// Expression（0〜127）から、指の中心の LED の白の明るさを決める。LED の値と見た目の明るさは比例せず、
+/// 比例させると大きい側の違いが見えにくいので、2 乗にする（60 で約 49、100 で約 136、127 で 220）
+fn touch_white(expression: u8) -> f32 {
+    let x = expression.min(127) as f32 / 127.0;
+    TOUCH_WHITE_MAX * x * x
+}
+
 pub struct RingLed {
     counter: u32, // 色の変化のためのカウンター
 }
@@ -18,6 +28,7 @@ impl RingLed {
         &mut self,
         data: &mut [RGBW<u8>; NUM_LEDS],
         touchkey_state: &[Option<f32>; MAX_TOUCH_POINTS],
+        expressions: &[u8; MAX_TOUCH_POINTS], // 指毎の Expression（発音中でなければ 0）
         rxkey_bits: &[u32; RINGLED_RX_WORDS],
     ) {
         let num_leds_f = NUM_LEDS as f32;
@@ -51,13 +62,15 @@ impl RingLed {
 
             if !work_mode_display {
                 // タッチ位置: 前後 3 LED を白色 LED（RGBW の W）で光らせる（circular wrap）。
-                // 2026-11-21 にマゼンタ（R+B）から白色 LED に変えた（ユーザー）
-                for touch in touchkey_state.iter().flatten() {
+                // 2026-11-21 にマゼンタ（R+B）から白色 LED に変えた（ユーザー）。
+                // 2026-12-19 に、明るさを指毎の Expression に連動させた（ユーザー）。音が出るまでは光らない
+                for (touch, &expression) in touchkey_state.iter().zip(expressions) {
+                    let Some(touch) = touch else { continue };
                     let mut dist = (*touch - source_pos).abs();
                     dist = dist.min(num_leds_f - dist);
                     if dist <= 3.0 {
                         let intensity = 1.0 - dist / 3.0;
-                        let level = (220.0_f32 * intensity * intensity).clamp(0.0, 255.0) as u8;
+                        let level = (touch_white(expression) * intensity * intensity) as u8;
                         white_out = white_out.saturating_add(level);
                     }
                 }
